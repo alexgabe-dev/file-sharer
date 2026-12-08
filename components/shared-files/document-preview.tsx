@@ -9,9 +9,11 @@ const TEXT_LIMIT = 512 * 1024
 
 type Props = { url: string; kind: PreviewKind; sizeBytes: number; onError: () => void }
 
-/** In-viewer preview for PDFs and text files. Both are fetched with the session cookie; nothing is framed. */
+/** In-viewer preview for PDFs, Word files and text. All are fetched with the session cookie; nothing is framed. */
 export function DocumentPreview({ url, kind, sizeBytes, onError }: Props) {
-  return kind === 'pdf' ? <PdfPreview url={url} onError={onError} /> : <TextPreview url={url} sizeBytes={sizeBytes} onError={onError} />
+  if (kind === 'pdf') return <PdfPreview url={url} onError={onError} />
+  if (kind === 'docx') return <DocxPreview url={url} sizeBytes={sizeBytes} onError={onError} />
+  return <TextPreview url={url} sizeBytes={sizeBytes} onError={onError} />
 }
 
 function Spinner() {
@@ -136,5 +138,66 @@ function PdfPage({ doc, number, ratio, root }: { doc: PDFDocumentProxy; number: 
 
   return <div ref={holder} data-page={number} className="relative w-full overflow-hidden rounded-[4px] bg-white shadow-[0_10px_40px_-12px_#000]" style={{ aspectRatio: `1 / ${aspect}` }}>
     <canvas ref={canvas} className={`block size-full transition-opacity duration-200 ${rendered ? 'opacity-100' : 'opacity-0'}`} />
+  </div>
+}
+
+// ---- Word (.docx, docx-preview loaded only when one is opened) ----------------------
+
+const DOCX_LIMIT = 40 * 1024 * 1024
+const SAFE_LINK = /^(https?:|mailto:|#)/i
+
+function DocxPreview({ url, sizeBytes, onError }: { url: string; sizeBytes: number; onError: () => void }) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const styles = useRef<HTMLDivElement>(null)
+  const [ready, setReady] = useState(false)
+  const [zoom, setZoom] = useState(1)
+
+  useEffect(() => {
+    if (sizeBytes > DOCX_LIMIT) { onError(); return }
+    const controller = new AbortController()
+    setReady(false)
+    Promise.all([
+      fetch(url, { credentials: 'include', signal: controller.signal }).then((response) => { if (!response.ok) throw new Error(String(response.status)); return response.arrayBuffer() }),
+      import('docx-preview'),
+    ]).then(async ([buffer, docx]) => {
+      const target = body.current
+      const styleTarget = styles.current
+      if (!target || !styleTarget || controller.signal.aborted) return
+      target.replaceChildren(); styleTarget.replaceChildren()
+      // Embedded fonts would need blob: fonts, which the page's CSP rightly refuses.
+      await docx.renderAsync(buffer, target, styleTarget, { className: 'vz-docx', inWrapper: true, ignoreFonts: true, breakPages: true, experimental: false, renderComments: false, renderChanges: false, useBase64URL: true })
+      // Links from a document only lead out to the web or mail; anything else (javascript:, file:) is dropped.
+      for (const link of target.querySelectorAll('a[href]')) {
+        const href = link.getAttribute('href') ?? ''
+        if (!SAFE_LINK.test(href)) link.removeAttribute('href')
+        else if (!href.startsWith('#')) { link.setAttribute('target', '_blank'); link.setAttribute('rel', 'noopener noreferrer') }
+      }
+      if (!controller.signal.aborted) setReady(true)
+    }).catch(() => { if (!controller.signal.aborted) onError() })
+    return () => controller.abort()
+  }, [url, sizeBytes, onError])
+
+  // Pages keep their real (A4) width; on narrow screens the whole document is scaled down to fit.
+  useEffect(() => {
+    const root = scroller.current
+    const target = body.current
+    if (!ready || !root || !target) return
+    const fit = () => {
+      const page = target.querySelector<HTMLElement>('section.vz-docx')
+      if (!page) return
+      const available = root.clientWidth - 16
+      setZoom(Math.min(1, available / page.offsetWidth))
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [ready])
+
+  return <div ref={scroller} className="relative h-full w-full overflow-auto overscroll-contain">
+    {!ready && <div className="absolute inset-0"><Spinner /></div>}
+    <div ref={styles} hidden />
+    <div ref={body} className={`vz-docx-host pb-6 transition-opacity duration-200 ${ready ? 'opacity-100' : 'opacity-0'}`} style={{ zoom }} />
   </div>
 }

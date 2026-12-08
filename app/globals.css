@@ -299,3 +299,8 @@ html.vz [role='dialog']:focus-visible { outline: none; }
 @keyframes vz-sheet-in { from { translate: 100% 0; } }
 .vz-details-sheet { animation: vz-sheet-in .2s cubic-bezier(.2,.8,.2,1); }
 @media (prefers-reduced-motion: reduce) { .vz-details-sheet { animation: none; } }
+
+/* Word preview: the document's own pages on the dark viewer, like the PDF pages. */
+.vz-docx-host .vz-docx-wrapper { background: transparent !important; padding: 0 0 1rem !important; display: flex; flex-direction: column; align-items: center; gap: 1rem; }
+.vz-docx-host section.vz-docx { margin: 0 !important; border-radius: 4px; box-shadow: 0 10px 40px -12px #000 !important; color: #111; }
+.vz-docx-host a[href] { color: #0b57d0; }
