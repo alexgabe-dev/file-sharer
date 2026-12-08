@@ -22,8 +22,11 @@ const IGNORED = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
 
 async function walk(entry: FsEntry, dirs: string[], out: TreeFile[]) {
   if (IGNORED.has(entry.name)) return
-  if (entry.isFile) { out.push({ file: await readFile(entry as FsFileEntry), dirs }); return }
-  if (entry.isDirectory) for (const child of await readAll(entry as FsDirEntry)) await walk(child, [...dirs, entry.name], out)
+  // One unreadable file or folder (too long a path, no permission) is skipped, not the whole drop.
+  try {
+    if (entry.isFile) { out.push({ file: await readFile(entry as FsFileEntry), dirs }); return }
+    if (entry.isDirectory) for (const child of await readAll(entry as FsDirEntry)) await walk(child, [...dirs, entry.name], out)
+  } catch { /* skipped */ }
 }
 
 /** Files from a drag-and-drop, including whole folder trees where the browser supports it. */

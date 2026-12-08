@@ -124,6 +124,47 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     return reply.code(201).send({ folder: folderResponse(folderByInternal.get(id) as FolderRow) })
   })
 
+  // A whole dropped folder tree in one request: every path ("Addons/Polestar/data") is found or
+  // created under parentId, in one transaction. Folders that already exist are reused, never doubled.
+  const MAX_TREE_PATHS = 20000
+  app.post('/api/v1/spaces/:token/folders/tree', async (request) => {
+    const found = spaceOf(request)
+    const body = (request.body ?? {}) as { parentId?: unknown; paths?: unknown }
+    if (!Array.isArray(body.paths) || body.paths.length === 0 || body.paths.length > MAX_TREE_PATHS) throw new ApiError(400, 'INVALID_REQUEST', `Between 1 and ${MAX_TREE_PATHS} folder paths are required.`)
+    const base = targetFolder(found.id, body.parentId)
+    const split: string[][] = []
+    for (const raw of body.paths) {
+      if (typeof raw !== 'string') throw new ApiError(400, 'INVALID_FOLDER', 'Folder paths must be text.')
+      const parts = raw.split('/').filter((part) => part.length > 0).map((part) => cleanName(part))
+      if (parts.length === 0 || parts.some((part) => !part) || parts.length > 64) throw new ApiError(400, 'INVALID_FOLDER', `Invalid folder path: ${raw.slice(0, 120)}`)
+      split.push(parts as string[])
+    }
+    // Every prefix, shallowest first, so a parent always exists before its children.
+    const all = new Map<string, string[]>()
+    for (const parts of split) for (let depth = 1; depth <= parts.length; depth += 1) all.set(parts.slice(0, depth).join('/'), parts.slice(0, depth))
+    const ordered = [...all.values()].sort((a, b) => a.length - b.length)
+    const existing = db.prepare('SELECT id, public_id FROM folders WHERE space_id = ? AND parent_id IS ? AND name = ? AND deleted_at IS NULL LIMIT 1')
+    const insert = db.prepare('INSERT INTO folders (id, public_id, space_id, parent_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    const ids = new Map<string, { id: string; publicId: string }>()
+    const created: string[] = []
+    db.transaction(() => {
+      const now = new Date().toISOString()
+      for (const parts of ordered) {
+        const key = parts.join('/')
+        const parentId = parts.length === 1 ? (base?.id ?? null) : (ids.get(parts.slice(0, -1).join('/')) as { id: string }).id
+        const name = parts[parts.length - 1]
+        const hit = existing.get(found.id, parentId, name) as { id: string; public_id: string } | undefined
+        if (hit) { ids.set(key, { id: hit.id, publicId: hit.public_id }); continue }
+        const id = randomUUID(); const publicId = randomUUID()
+        insert.run(id, publicId, found.id, parentId, name, now, now)
+        ids.set(key, { id, publicId })
+        created.push(key)
+      }
+    })()
+    if (created.length > 0) logActivity(db, actorOf(request), { action: 'folder_create', spaceId: found.id, target: created[0].split('/').pop() ?? null, detail: base?.name ?? null, count: created.length }, request.ip)
+    return { folders: Object.fromEntries([...ids].map(([key, value]) => [key, value.publicId])), created: created.length }
+  })
+
   app.patch('/api/v1/spaces/:token/folders/:folderId', async (request) => {
     const found = spaceOf(request)
     const folder = loadFolder(found.id, (request.params as { folderId: string }).folderId)

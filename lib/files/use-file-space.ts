@@ -37,6 +37,13 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
   const pausedRef = useRef(false)
   // Cancelled uploads: late writes (IndexedDB saves, a server session opened mid-cancel) are undone, never kept.
   const cancelled = useRef(new Set<string>())
+  // Batched folder uploads wait for the line to empty; "cancel all" bumps the run so no next batch starts.
+  const idleWaiters = useRef<Array<() => void>>([])
+  const run = useRef(0)
+  const checkIdle = useCallback(() => {
+    if (pending.current.length > 0 || activeUploads.current > 0) return
+    idleWaiters.current.splice(0).forEach((resolve) => resolve())
+  }, [])
   const pumpRef = useRef<() => void>(() => {})
 
   const refresh = useCallback(() => {
@@ -112,11 +119,12 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
         engines.current.delete(item.id)
         activeUploads.current -= 1
         pumpRef.current()
+        checkIdle()
       },
     }, record)
     engines.current.set(item.id, engine)
     void engine.start()
-  }, [repository, refresh, removeItem, updateItem])
+  }, [repository, refresh, removeItem, updateItem, checkIdle])
 
   const runMockUpload = useCallback((item: UploadItem, file: File) => {
     updateItem(item.id, { status: 'preparing', progress: 0 })
@@ -213,6 +221,7 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
     if (engine) engine.cancel()
     engines.current.delete(id)
     setQueue((items) => items.filter((item) => item.id !== id))
+    checkIdle()
     // Always clean the persisted recovery record and any lingering server
     // session, even when there is no in-memory engine (restored "paused" item).
     if (!remoteToken) return
@@ -221,7 +230,7 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
       if (record?.uploadId) void cancelUploadSession(remoteToken, record.uploadId).catch(() => {})
     }).catch(() => {})
     void deleteUpload(id).catch(() => {})
-  }, [remoteToken])
+  }, [remoteToken, checkIdle])
 
   const pauseUpload = useCallback((id: string) => {
     engines.current.get(id)?.pause()
@@ -297,9 +306,15 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
   /** Kill switch: stop everything not yet finished; queued files never start. */
   const cancelAll = useCallback(() => {
     const ids = new Set([...pending.current.map((entry) => entry.item.id), ...queue.filter((item) => item.status !== 'complete').map((item) => item.id)])
+    run.current += 1
     pending.current = []
     ids.forEach((id) => cancelUpload(id))
-  }, [queue, cancelUpload])
+    checkIdle()
+  }, [queue, cancelUpload, checkIdle])
+
+  /** Resolves once nothing is waiting or uploading (paused uploads keep it waiting). */
+  const whenIdle = useCallback(() => new Promise<void>((resolve) => { idleWaiters.current.push(resolve); checkIdle() }), [checkIdle])
+  const uploadRun = useCallback(() => run.current, [])
 
   // Restore persisted uploads for this space on load (offer manual resume).
   useEffect(() => {
@@ -368,7 +383,7 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
     refresh()
   }, [refresh, repository])
 
-  return { reload, trashFolders, files, trash, folders, queue, addFiles, cancelUpload, retryUpload, pauseUpload, resumeUpload, reselectFile, pauseAll, resumeAll, retryFailed, cancelFailed, cancelAll, createFolder, moveToTrash, restore, permanentlyDelete, remoteError, remoteLoading }
+  return { reload, trashFolders, files, trash, folders, queue, addFiles, cancelUpload, retryUpload, pauseUpload, resumeUpload, reselectFile, pauseAll, resumeAll, retryFailed, cancelFailed, cancelAll, whenIdle, uploadRun, createFolder, moveToTrash, restore, permanentlyDelete, remoteError, remoteLoading }
 }
 
 export function useVisibleFiles(source: SharedFile[], activeFolderId: string, query: string, sort: FileSort, showingTrash: boolean) {

@@ -277,3 +277,30 @@ test('error responses never expose storage keys or internal ids', async () => {
 })
 
 
+
+test('a dropped folder tree is created in one request, reusing what exists', async () => {
+  const { app, token } = setup()
+  await app.ready()
+  const headers = { origin: 'https://frontend.example' }
+  const addons = (await app.inject({ method: 'POST', url: `/api/v1/spaces/${token}/folders`, headers, payload: { name: 'Addons' } })).json().folder.id as string
+  await app.inject({ method: 'POST', url: `/api/v1/spaces/${token}/folders`, headers, payload: { name: 'Polestar', parentId: addons } })
+  // 129 top folders with two levels below, plus an NFD name that must match the stored NFC one.
+  const paths = ['Polestar/data', 'Polestar/UI', 'Képek/sub']
+  for (let index = 1; index <= 129; index += 1) paths.push(`Mod ${index}/Sounds/Effects`)
+  const tree = await app.inject({ method: 'POST', url: `/api/v1/spaces/${token}/folders/tree`, headers, payload: { parentId: addons, paths } })
+  assert.equal(tree.statusCode, 200, tree.body)
+  const body = tree.json() as { folders: Record<string, string>; created: number }
+  // Polestar existed: only data + UI under it; Képek + sub; 129 × 3 for the mods.
+  assert.equal(body.created, 2 + 2 + 129 * 3)
+  assert.ok(body.folders['Polestar/data'] && body.folders['Mod 129/Sounds/Effects'] && body.folders['Képek/sub'])
+  // Sending it again creates nothing new and returns the same ids.
+  const again = (await app.inject({ method: 'POST', url: `/api/v1/spaces/${token}/folders/tree`, headers, payload: { parentId: addons, paths } })).json() as { folders: Record<string, string>; created: number }
+  assert.equal(again.created, 0)
+  assert.deepEqual(again.folders, body.folders)
+  const all = (await app.inject({ method: 'GET', url: `/api/v1/spaces/${token}/folders` })).json() as Array<{ name: string }>
+  assert.equal(all.length, 2 + 2 + 2 + 129 * 3)
+  // Bad input is refused as a whole.
+  const bad = await app.inject({ method: 'POST', url: `/api/v1/spaces/${token}/folders/tree`, headers, payload: { parentId: addons, paths: ['ok', 'rossz/../x'] } })
+  assert.equal(bad.statusCode, 400)
+  await app.close()
+})

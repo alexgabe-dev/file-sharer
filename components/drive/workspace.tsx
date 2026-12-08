@@ -7,7 +7,7 @@ import { useFileSpace } from '@/lib/files/use-file-space'
 import type { Folder, SharedFile } from '@/lib/files/types'
 import { downloadFile } from '@/lib/files/share'
 import { ApiError } from '@/lib/api/client'
-import { createFolder, listFolders, emptyTrash, getUsage, listRequests, listShares, moveItems, purgeItems, requestUrl, restoreItems, revokeRequest, revokeShare, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type UploadRequest, type Usage } from '@/lib/drive/api'
+import { createFolder, createFolderTree, listFolders, emptyTrash, getUsage, listRequests, listShares, moveItems, purgeItems, requestUrl, restoreItems, revokeRequest, revokeShare, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type UploadRequest, type Usage } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive/format'
 import { collectDropped, collectFromInput, type TreeFile } from '@/lib/drive/upload-tree'
@@ -28,6 +28,8 @@ type Item = { kind: 'folder'; folder: Folder } | { kind: 'file'; file: SharedFil
 const VIEWER_THEME = { '--primary': '#0c0e11', '--primary-foreground': '#f1f1ec' } as CSSProperties
 const VIEWER_LABELS = { back: 'Vissza', copyLink: 'Megosztás', download: 'Letöltés', downloadFile: 'Fájl letöltése', close: 'Bezárás', previous: 'Előző', next: 'Következő', unavailable: 'Nincs előnézet' }
 const ITEMS_MIME = 'application/x-vizitor-items'
+/** Top-level folders uploaded together before the next ones start. */
+const FOLDER_BATCH = 10
 
 /** Accent- and case-insensitive search key ("Árvíztűrő" matches "arvizturo"). */
 const fold = (value: string) => value.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -283,46 +285,74 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   }, [])
 
   // ---- Uploads: plain files and whole folder trees ---------------------------
-  const uploadTree = useCallback(async (entries: TreeFile[], baseFolderId: string | null) => {
-    if (entries.length === 0) return
+  // ---- Folder uploads in batches ---------------------------------------------
+  // A drop of many folders goes a few top-level folders at a time: their folders are created in one
+  // request, their files upload, and only then the next batch starts. The panel shows where it is.
+  const [preparing, setPreparing] = useState<string | null>(null)
+  const ensureFolders = useCallback(async (paths: string[], baseFolderId: string | null): Promise<Map<string, string | null>> => {
     const ensured = new Map<string, string | null>([['', baseFolderId]])
-    // Names are compared the way the server stores them (NFC, trimmed), so "already there" is always recognised.
-    const same = (a: string, b: string) => a.normalize('NFC').trim() === b.normalize('NFC').trim()
-    let known: { id: string; name: string; parentId: string | null }[] = folders.map((folder) => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null }))
-    let fresh = false
-    const ensure = async (name: string, parentId: string | null): Promise<string> => {
+    if (paths.length === 0) return ensured
+    const allPaths = new Set<string>()
+    for (const path of paths) { const parts = path.split('/'); for (let depth = 1; depth <= parts.length; depth += 1) allPaths.add(parts.slice(0, depth).join('/')) }
+    try {
+      const { folders: map } = await createFolderTree(token, baseFolderId, paths)
+      // The server answers with NFC-normalised, trimmed keys; look ours up the same way.
+      const norm = (path: string) => path.split('/').map((part) => part.normalize('NFC').trim()).join('/')
+      for (const path of allPaths) ensured.set(path, map[norm(path)] ?? null)
+      return ensured
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error
+    }
+    // Older server without the tree endpoint: one folder at a time.
+    const same = (x: string, y: string) => x.normalize('NFC').trim() === y.normalize('NFC').trim()
+    let known = (await listFolders(token)).map((folder) => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null }))
+    for (const path of [...allPaths].sort((x, y) => x.split('/').length - y.split('/').length)) {
+      const parts = path.split('/')
+      const parentId = ensured.get(parts.slice(0, -1).join('/')) ?? null
+      const name = parts[parts.length - 1]
       const hit = known.find((folder) => folder.parentId === parentId && same(folder.name, name))
-      if (hit) return hit.id
+      if (hit) { ensured.set(path, hit.id); continue }
       try {
         const created = (await createFolder(token, name, parentId)).folder
         known.push({ id: created.id, name: created.name, parentId })
-        return created.id
+        ensured.set(path, created.id)
       } catch (error) {
-        // The local list was stale (another tab, a restore, a half-finished upload): reuse the folder the server has.
-        if (fresh || !(error instanceof ApiError) || error.code !== 'FOLDER_EXISTS') throw error
+        if (!(error instanceof ApiError) || error.code !== 'FOLDER_EXISTS') throw error
         known = (await listFolders(token)).map((folder) => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null }))
-        fresh = true
         const again = known.find((folder) => folder.parentId === parentId && same(folder.name, name))
         if (!again) throw error
-        return again.id
+        ensured.set(path, again.id)
       }
     }
+    return ensured
+  }, [token])
+
+  const uploadTree = useCallback(async (entries: TreeFile[], baseFolderId: string | null) => {
+    if (entries.length === 0) return
+    // One group per top-level folder; loose files form their own group.
+    const groups = new Map<string, TreeFile[]>()
+    for (const entry of entries) { const key = entry.dirs[0] ?? ''; const list = groups.get(key); if (list) list.push(entry); else groups.set(key, [entry]) }
+    const keys = [...groups.keys()]
+    const folderCount = keys.filter(Boolean).length
+    const run = space.uploadRun()
+    const fmt = (value: number) => value.toLocaleString('hu-HU')
     try {
-      const paths = [...new Set(entries.map((entry) => entry.dirs.join('/')))].filter(Boolean)
-      const allPaths = new Set<string>()
-      for (const path of paths) { const parts = path.split('/'); for (let depth = 1; depth <= parts.length; depth += 1) allPaths.add(parts.slice(0, depth).join('/')) }
-      for (const path of [...allPaths].sort((a, b) => a.split('/').length - b.split('/').length)) {
-        const parts = path.split('/')
-        const parentId = ensured.get(parts.slice(0, -1).join('/')) ?? null
-        const name = parts[parts.length - 1]
-        ensured.set(path, await ensure(name, parentId))
+      for (let start = 0; start < keys.length; start += FOLDER_BATCH) {
+        if (space.uploadRun() !== run) break
+        const batch = keys.slice(start, start + FOLDER_BATCH).flatMap((key) => groups.get(key) ?? [])
+        if (folderCount > FOLDER_BATCH) setPreparing(`Mappák: ${fmt(Math.min(start + 1, folderCount))}–${fmt(Math.min(start + FOLDER_BATCH, folderCount))} / ${fmt(folderCount)}`)
+        else if (folderCount > 0) setPreparing('Mappák létrehozása…')
+        const paths = [...new Set(batch.map((entry) => entry.dirs.join('/')))].filter(Boolean)
+        const ensured = await ensureFolders(paths, baseFolderId)
+        if (space.uploadRun() !== run) break
+        if (paths.length > 0) void sync()
+        const byFolder = new Map<string | null, File[]>()
+        for (const entry of batch) { const target = ensured.get(entry.dirs.join('/')) ?? baseFolderId; const list = byFolder.get(target); if (list) list.push(entry.file); else byFolder.set(target, [entry.file]) }
+        for (const [folderId, files] of byFolder) space.addFiles(files, folderId)
+        if (start + FOLDER_BATCH < keys.length) await space.whenIdle()
       }
-      if (allPaths.size > 0) void sync()
-    } catch (error) { fail(error); return }
-    const groups = new Map<string | null, File[]>()
-    for (const entry of entries) { const target = ensured.get(entry.dirs.join('/')) ?? baseFolderId; const list = groups.get(target); if (list) list.push(entry.file); else groups.set(target, [entry.file]) }
-    for (const [folderId, files] of groups) space.addFiles(files, folderId)
-  }, [folders, token, sync, fail, space])
+    } catch (error) { fail(error) } finally { setPreparing(null) }
+  }, [ensureFolders, sync, fail, space])
 
   const uploadTarget = nav.section === 'drive' && !searching ? nav.folderId : null
 
@@ -492,7 +522,14 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       void run(() => moveItems(token, ids, folderIds, target), `${ids.length + folderIds.length} elem áthelyezve`)
       return
     }
-    if (event.dataTransfer.types.includes('Files')) void uploadTree(await collectDropped(event.dataTransfer), target === undefined ? uploadTarget : target)
+    if (!event.dataTransfer.types.includes('Files')) return
+    // Reading a big folder tree takes a moment: say so at once, and report a failure instead of doing nothing.
+    setPreparing('Mappák beolvasása…')
+    try {
+      const entries = await collectDropped(event.dataTransfer)
+      if (entries.length === 0) { setPreparing(null); notify('Nem találtam feltölthető fájlt a behúzott mappákban.', { tone: 'error' }); return }
+      void uploadTree(entries, target === undefined ? uploadTarget : target)
+    } catch (error) { setPreparing(null); fail(error) }
   }
 
   // Keyboard focus follows the selection anchor, so arrows, Enter and Tab work together.
@@ -888,7 +925,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     <input ref={folderInput} type="file" multiple className="sr-only" tabIndex={-1} {...{ webkitdirectory: '', directory: '' }} onChange={(event) => { if (event.target.files?.length) void uploadTree(collectFromInput(event.target.files), uploadTarget); event.target.value = '' }} />
     <input ref={reselectInput} type="file" className="sr-only" tabIndex={-1} onChange={(event) => { const file = event.target.files?.[0]; const target = reselectTarget.current; reselectTarget.current = null; if (file && target) void space.reselectFile(target, file).catch(() => {}); event.target.value = '' }} />
 
-    <UploadPanel items={space.queue} onCancel={space.cancelUpload} onRetry={space.retryUpload} onPause={space.pauseUpload} onResume={space.resumeUpload} onPauseAll={space.pauseAll} onResumeAll={space.resumeAll} onCancelAll={space.cancelAll} onReselect={(id) => { reselectTarget.current = id; reselectInput.current?.click() }} onClearFinished={() => space.queue.forEach((item) => space.cancelUpload(item.id))} />
+    <UploadPanel preparing={preparing} items={space.queue} onCancel={space.cancelUpload} onRetry={space.retryUpload} onPause={space.pauseUpload} onResume={space.resumeUpload} onPauseAll={space.pauseAll} onResumeAll={space.resumeAll} onCancelAll={space.cancelAll} onReselect={(id) => { reselectTarget.current = id; reselectInput.current?.click() }} onClearFinished={() => space.queue.forEach((item) => space.cancelUpload(item.id))} />
     <ContextMenu at={menu?.at ?? null} entries={menu?.entries ?? []} onClose={() => setMenu(null)} />
     {selection.count > 0 && !viewerId && <div role="toolbar" aria-label="Kijelölt elemek" className={`vz-selbar fixed bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#ffffff14] bg-[#161a20f2] p-1.5 pl-2 shadow-[0_18px_50px_-12px_#000000cc] backdrop-blur-md lg:left-[calc(50%+8rem)] ${details ? 'xl:left-[calc(50%-2rem)]' : ''}`}>
       <button onClick={() => setSelected(new Set())} aria-label="Kijelölés megszüntetése" title="Kijelölés megszüntetése (Esc)" className="flex size-9 items-center justify-center rounded-full text-[#a8aeb2] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]"><X className="size-4" /></button>
