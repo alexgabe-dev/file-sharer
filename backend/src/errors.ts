@@ -36,6 +36,12 @@ export type ApiErrorCode =
   | 'SHARE_NOT_FOUND'
   | 'SHARE_PASSWORD_REQUIRED'
   | 'DOWNLOAD_DISABLED'
+  | 'VAULT_NOT_EMPTY'
+  | 'INVALID_NAME'
+  | 'INVALID_PASSWORD_FORMAT'
+  | 'REQUEST_NOT_FOUND'
+  | 'REQUEST_PASSWORD_REQUIRED'
+  | 'IMAGES_ONLY'
 
 export class ApiError extends Error {
   constructor(

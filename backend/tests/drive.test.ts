@@ -21,7 +21,7 @@ function setup(overrides: Record<string, unknown> = {}) {
   const db = openDatabase(databasePath)
   migrate(db, join(process.cwd(), 'backend/migrations'))
   const now = new Date().toISOString()
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run(randomUUID(), VAULT, 'Barnus', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(randomUUID(), VAULT, 'Barnus', now, now)
   db.close()
   const app = buildServer({
     databasePath, storageRoot: root, frontendOrigins: [ORIGIN], logLevel: 'silent',
@@ -69,7 +69,7 @@ test('migration 007 keeps existing folders and file assignments intact', () => {
   const db = openDatabase(join(root, 'test.db'))
   migrate(db, legacyDir)
   const now = new Date().toISOString()
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run('s1', 'tok', 'Old', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('s1', 'tok', 'Old', now, now)
   db.prepare('INSERT INTO folders (id, public_id, space_id, name, created_at) VALUES (?, ?, ?, ?, ?)').run('f1', 'pub-f1', 's1', 'Nyár', now)
   db.prepare("INSERT INTO files (id, public_id, space_id, folder_id, original_name, storage_key, mime_type, size_bytes, uploaded_at, status) VALUES ('file1', 'pub-file1', 's1', 'f1', 'a.jpg', 'objects/x', 'image/jpeg', 1, ?, 'ready')").run(now)
   db.prepare("INSERT INTO access_sessions (id, token_hash, created_at, expires_at, last_seen_at) VALUES ('sess', 'h', ?, ?, ?)").run(now, now, now)

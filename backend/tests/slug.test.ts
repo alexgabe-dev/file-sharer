@@ -35,7 +35,7 @@ test('backfillSlugs assigns unique slugs to existing files', () => {
   const db = openDatabase(join(root, 'test.db'))
   migrate(db, join(process.cwd(), 'backend/migrations'))
   const now = new Date().toISOString()
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run('space-1', 'token-1', 'Test', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('space-1', 'token-1', 'Test', now, now)
   db.prepare("INSERT INTO files (id, public_id, space_id, original_name, storage_key, mime_type, size_bytes, uploaded_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready')")
     .run(randomUUID(), randomUUID(), 'space-1', 'photo.jpg', `objects/${randomUUID()}`, 'image/jpeg', 10, now)
   const count = backfillSlugs(db)
@@ -52,7 +52,7 @@ test('by-slug lookup returns public metadata and honors soft delete', async () =
   const db = openDatabase(databasePath)
   migrate(db, join(process.cwd(), 'backend/migrations'))
   const now = new Date().toISOString()
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run('space-1', 'token-1', 'Test', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('space-1', 'token-1', 'Test', now, now)
   const storage = new FileStorage(root)
   const fileId = randomUUID()
   const storageKey = `objects/${randomUUID()}`

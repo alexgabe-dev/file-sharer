@@ -2,7 +2,8 @@ import Fastify, { type FastifyRequest } from 'fastify'
 import cors from '@fastify/cors'
 import cookie from '@fastify/cookie'
 import multipart from '@fastify/multipart'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import bcrypt from 'bcryptjs'
 import { join } from 'node:path'
 import { Transform, type TransformCallback } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -23,10 +24,11 @@ import { binaryAvailable } from './media/exec'
 import { createPasswordVerifier } from './auth/password'
 import { cleanupSessions, createSession, findSessionByHash, hashToken, isSessionValid, newCsrfToken, newSessionToken, revokeSession, touchSession } from './auth/sessions'
 import { backfillSlugs } from './slug'
-import { FILE_SELECT, fileResponse, type FileRow, type SpaceRow } from './files/model'
+import { FILE_SELECT, fileResponse, SPACE_SELECT, type FileRow, type SpaceRow } from './files/model'
 import { sendStoredFile, sendThumbnail } from './files/stream'
 import { registerDriveRoutes } from './files/drive-routes'
 import { registerShareRoutes } from './shares/routes'
+import { registerRequestRoutes } from './uploads/requests'
 import { lockSpace, ownerConfigured, spaceAccess, unlockSpace, type AccessSession } from './auth/access'
 
 declare module 'fastify' {
@@ -215,7 +217,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong.' } })
   })
 
-  const space = (token: string) => db.prepare('SELECT id, public_token, name, created_at, updated_at FROM shared_spaces WHERE public_token = ?').get(token) as SpaceRow | undefined
+  const space = (token: string) => db.prepare(`${SPACE_SELECT} WHERE public_token = ?`).get(token) as SpaceRow | undefined
   const requireSpace = (token: string) => {
     const found = space(token)
     if (!found) throw new ApiError(404, 'SPACE_NOT_FOUND', 'This shared space does not exist.')
@@ -269,7 +271,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   app.get('/api/v1/files/by-slug/:slug', async (request) => {
     const { slug } = request.params as { slug: string }
     const row = db.prepare(`${FILE_SELECT} WHERE f.slug = ? AND f.deleted_at IS NULL`).get(slug) as FileRow | undefined
-    const spaceRow = row ? db.prepare('SELECT id, public_token, name, created_at, updated_at FROM shared_spaces WHERE id = ?').get(row.space_id) as SpaceRow : undefined
+    const spaceRow = row ? db.prepare(`${SPACE_SELECT} WHERE id = ?`).get(row.space_id) as SpaceRow : undefined
     const access = spaceRow ? spaceAccess(db, settings, request.accessSession, spaceRow) : 'hidden'
     if (!row || !spaceRow || access === 'hidden') throw new ApiError(404, 'FILE_NOT_FOUND', 'This file is not available.')
     if (access === 'locked') throw new ApiError(423, 'SPACE_LOCKED', 'This folder is locked.')
@@ -278,12 +280,14 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
 
   // Spaces this session can see. The vault is listed for the owner, flagged locked until unlocked.
   app.get('/api/v1/spaces', async (request) => {
-    const rows = db.prepare('SELECT id, public_token, name, created_at, updated_at FROM shared_spaces ORDER BY created_at').all() as SpaceRow[]
+    const rows = db.prepare(`${SPACE_SELECT} ORDER BY created_at`).all() as SpaceRow[]
     return rows.flatMap((row) => {
       const access = spaceAccess(db, settings, request.accessSession, row)
       if (access === 'hidden') return []
-      const kind = row.public_token === settings.driveSpaceToken ? 'drive' : row.public_token === settings.vaultSpaceToken ? 'vault' : 'space'
-      return [{ token: row.public_token, name: row.name, kind, locked: access === 'locked' }]
+      const legacyVault = Boolean(settings.vaultSpaceToken) && row.public_token === settings.vaultSpaceToken
+      const kind = row.public_token === settings.driveSpaceToken ? 'drive' : legacyVault || row.kind === 'vault' ? 'vault' : 'space'
+      // custom: an owner-created protected folder that can be renamed, re-passworded and deleted.
+      return [{ token: row.public_token, name: row.name, kind, locked: access === 'locked', custom: row.kind === 'vault' && !legacyVault }]
     }).sort((a, b) => (a.kind === 'drive' ? -1 : b.kind === 'drive' ? 1 : 0))
   })
 
@@ -294,9 +298,66 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     if (!session || settings.authDisabled) return { unlocked: true }
     if (spaceAccess(db, settings, session, found) === 'ok') return { unlocked: true }
     const password = (request.body as { password?: unknown } | undefined)?.password
-    if (typeof password !== 'string' || !(await passwordVerifier.verify(password))) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
+    if (typeof password !== 'string' || password.length > 1024) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
+    const valid = found.password_hash ? await bcrypt.compare(password, found.password_hash) : await passwordVerifier.verify(password)
+    if (!valid) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
     unlockSpace(db, session.id, found.id)
     return { unlocked: true }
+  })
+
+  // ---- Owner-created protected folders ---------------------------------------
+  const requireOwner = (request: FastifyRequest) => {
+    if (settings.authDisabled) return
+    if (request.accessSession?.scope !== 'owner') throw new ApiError(403, 'FORBIDDEN', 'Only the owner can manage protected folders.')
+  }
+  const vaultName = (value: unknown) => {
+    const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : ''
+    if (!name || name.length > 80) throw new ApiError(400, 'INVALID_NAME', 'The name must be 1–80 characters.')
+    return name
+  }
+  const vaultPassword = (value: unknown) => {
+    if (typeof value !== 'string' || value.length < 6 || value.length > 200) throw new ApiError(400, 'INVALID_PASSWORD_FORMAT', 'The password must be 6–200 characters.')
+    return bcrypt.hashSync(value, 12)
+  }
+  const customVault = (token: string) => {
+    const found = requireSpace(token)
+    if (found.kind !== 'vault' || found.public_token === settings.vaultSpaceToken || found.public_token === settings.driveSpaceToken) throw new ApiError(403, 'FORBIDDEN', 'This folder cannot be changed here.')
+    return found
+  }
+
+  app.post('/api/v1/spaces', async (request, reply) => {
+    requireOwner(request)
+    const body = (request.body ?? {}) as { name?: unknown; password?: unknown }
+    const name = vaultName(body.name)
+    const hash = vaultPassword(body.password)
+    const id = randomUUID()
+    const token = randomBytes(24).toString('base64url')
+    const now = new Date().toISOString()
+    db.prepare("INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at, kind, password_hash) VALUES (?, ?, ?, ?, ?, 'vault', ?)").run(id, token, name, now, now, hash)
+    // The creator is already in: no need to type the new password again right away.
+    if (request.accessSession) unlockSpace(db, request.accessSession.id, id)
+    return reply.code(201).send({ space: { token, name, kind: 'vault', locked: false, custom: true } })
+  })
+
+  app.patch('/api/v1/spaces/:token', async (request) => {
+    requireOwner(request)
+    const found = customVault((request.params as { token: string }).token)
+    const body = (request.body ?? {}) as { name?: unknown; password?: unknown }
+    const name = body.name === undefined ? found.name : vaultName(body.name)
+    const hash = body.password === undefined ? found.password_hash : vaultPassword(body.password)
+    db.prepare('UPDATE shared_spaces SET name = ?, password_hash = ?, updated_at = ? WHERE id = ?').run(name, hash, new Date().toISOString(), found.id)
+    // A new password signs every other session out of this folder.
+    if (body.password !== undefined) db.prepare('DELETE FROM session_unlocks WHERE space_id = ? AND session_id != ?').run(found.id, request.accessSession?.id ?? '')
+    return { space: { token: found.public_token, name, kind: 'vault', locked: false, custom: true } }
+  })
+
+  app.delete('/api/v1/spaces/:token', async (request) => {
+    requireOwner(request)
+    const found = customVault((request.params as { token: string }).token)
+    const used = db.prepare('SELECT (SELECT COUNT(*) FROM files WHERE space_id = ?) + (SELECT COUNT(*) FROM folders WHERE space_id = ?) + (SELECT COUNT(*) FROM upload_sessions WHERE space_id = ?) AS n').get(found.id, found.id, found.id) as { n: number }
+    if (used.n > 0) throw new ApiError(409, 'VAULT_NOT_EMPTY', 'Only an empty protected folder can be deleted.')
+    db.prepare('DELETE FROM shared_spaces WHERE id = ?').run(found.id)
+    return { deleted: true }
   })
 
   app.post('/api/v1/spaces/:token/lock', async (request) => {
@@ -312,6 +373,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   registerUploadSessionRoutes(app, uploadCtx)
   registerDriveRoutes(app, { db, storage, settings, requireSpace })
   registerShareRoutes(app, { db, storage, settings, requireSpace, rateLimitAuth: authRateLimit })
+  registerRequestRoutes(app, { ...uploadCtx, rateLimitAuth: authRateLimit })
   cleanupUploadSessions(uploadCtx)
   const sessionCleanupInterval = setInterval(() => cleanupUploadSessions(uploadCtx), settings.uploadSessionCleanupIntervalMs)
   sessionCleanupInterval.unref()

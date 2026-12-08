@@ -95,6 +95,7 @@ export function DriveRoot() {
   }
 
   return <DriveWorkspace key={active.token} space={active} spaces={spaces} isOwner={auth.role === 'owner'} onSpace={goTo}
+    onSpacesChanged={async (next) => { await loadSpaces(); if (next) goTo(next); else if (next === null && fallback) goTo(fallback.token) }}
     onLock={async (token) => { try { await lockSpace(token) } finally { if (token === active.token && fallback && fallback.token !== token) goTo(fallback.token); await loadSpaces() } }}
     onLogout={() => { void auth.logout(); window.history.replaceState(null, '', window.location.pathname) }} />
 }

@@ -15,7 +15,7 @@ test('bulk download streams a zip of the selected files', async () => {
   const db = openDatabase(databasePath)
   migrate(db, join(process.cwd(), 'backend/migrations'))
   const now = new Date().toISOString()
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run('space-1', 'token-1', 'Test', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('space-1', 'token-1', 'Test', now, now)
 
   const storage = new FileStorage(root)
   const ids: string[] = []

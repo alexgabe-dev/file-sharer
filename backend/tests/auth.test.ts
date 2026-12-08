@@ -16,7 +16,7 @@ function setup() {
   migrate(db, join(process.cwd(), 'backend/migrations'))
   const now = new Date().toISOString()
   const spaceId = randomUUID()
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run(spaceId, 'test-token', 'Test', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(spaceId, 'test-token', 'Test', now, now)
   db.close()
   const app = buildServer({ databasePath, storageRoot: root, frontendOrigins: ['https://frontend.example'], logLevel: 'silent', accessPassword: 'test-password', authRateLimitMax: 3, authRateLimitWindowMs: 60000 })
   return { app, root, databasePath, spaceId }

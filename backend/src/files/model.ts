@@ -1,16 +1,18 @@
 import type Database from 'better-sqlite3'
 
-export type SpaceRow = { id: string; public_token: string; name: string; created_at: string; updated_at: string }
+export type SpaceRow = { id: string; public_token: string; name: string; created_at: string; updated_at: string; kind: string; password_hash: string | null }
+
+export const SPACE_SELECT = 'SELECT id, public_token, name, created_at, updated_at, kind, password_hash FROM shared_spaces'
 
 export type FileRow = {
   id: string; public_id: string; space_id: string; folder_id: string | null
   original_name: string; storage_key: string; mime_type: string; size_bytes: number
   uploaded_at: string; updated_at: string | null; status: string; width: number | null; height: number | null
   duration_seconds: number | null; thumbnail_storage_key: string | null
-  deleted_at: string | null; folder_public_id: string | null; slug: string | null; starred: number
+  deleted_at: string | null; folder_public_id: string | null; slug: string | null; starred: number; uploader_name: string | null
 }
 
-export const FILE_SELECT = `SELECT f.id, f.public_id, f.space_id, f.folder_id, f.original_name, f.storage_key, f.mime_type, f.size_bytes, f.uploaded_at, f.updated_at, f.status, f.width, f.height, f.duration_seconds, f.thumbnail_storage_key, f.deleted_at, f.slug, f.starred, fol.public_id AS folder_public_id FROM files f LEFT JOIN folders fol ON fol.id = f.folder_id`
+export const FILE_SELECT = `SELECT f.id, f.public_id, f.space_id, f.folder_id, f.original_name, f.storage_key, f.mime_type, f.size_bytes, f.uploaded_at, f.updated_at, f.status, f.width, f.height, f.duration_seconds, f.thumbnail_storage_key, f.deleted_at, f.slug, f.starred, f.uploader_name, fol.public_id AS folder_public_id FROM files f LEFT JOIN folders fol ON fol.id = f.folder_id`
 
 export function fileResponse(row: FileRow) {
   return {
@@ -29,6 +31,7 @@ export function fileResponse(row: FileRow) {
     slug: row.slug,
     starred: Boolean(row.starred),
     deletedAt: row.deleted_at,
+    uploaderName: row.uploader_name ?? null,
   }
 }
 

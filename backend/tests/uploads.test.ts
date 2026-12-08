@@ -36,7 +36,7 @@ function setup(options: SetupOptions = {}) {
   const now = new Date().toISOString()
   const spaceId = randomUUID()
   const token = `space-${randomUUID()}`
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run(spaceId, token, 'Test Space', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(spaceId, token, 'Test Space', now, now)
   db.close()
   const app = buildServer({ databasePath, storageRoot: root, frontendOrigins: ['https://frontend.example'], logLevel: 'silent', authDisabled: true, ...options })
   return { app, root, databasePath, spaceId, token }

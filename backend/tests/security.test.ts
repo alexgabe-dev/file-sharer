@@ -42,7 +42,7 @@ test('API enforces token, ownership, CORS, and byte ranges', async () => {
   mkdirSync(join(root, 'objects'))
   writeFileSync(join(root, 'objects/testbin'), 'abcdefghij')
   const now = new Date().toISOString(); const spaceId = randomUUID(); const fileId = randomUUID()
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run(spaceId, 'test-token', 'Test', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(spaceId, 'test-token', 'Test', now, now)
   db.prepare('INSERT INTO files (id, public_id, space_id, folder_id, original_name, storage_key, mime_type, size_bytes, uploaded_at, status) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)').run(randomUUID(), fileId, spaceId, 'test.bin', 'objects/testbin', 'video/mp4', 10, now, 'ready')
   db.close()
   const app = buildServer({ databasePath, storageRoot: root, frontendOrigins: ['https://frontend.example'], logLevel: 'silent', authDisabled: true }); await app.ready()

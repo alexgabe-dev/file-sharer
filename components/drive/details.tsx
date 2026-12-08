@@ -31,6 +31,7 @@ export function DetailsPanel({ target, location, links, onLocation, onShare, onC
     if (file.width && file.height) rows.push(['Felbontás', `${file.width} × ${file.height}`])
     if (file.durationSeconds) rows.push(['Hossz', duration(file.durationSeconds)])
     rows.push(['Feltöltve', when(file.uploadedAt)])
+    if (file.uploaderName) rows.push(['Feltöltötte', file.uploaderName])
     if (file.updatedAt && file.updatedAt - file.uploadedAt > 60_000) rows.push(['Módosítva', when(file.updatedAt)])
   } else if (target.kind === 'folder') {
     rows.push(['Tartalom', `${target.folders > 0 ? `${target.folders} mappa · ` : ''}${target.files} fájl`], ['Méret', formatBytes(target.bytes)])

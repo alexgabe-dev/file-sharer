@@ -20,6 +20,8 @@ export type SharedFile = {
   color: string
   folderId: string
   mimeType?: string
+  /** Who sent it through a file request link. */
+  uploaderName?: string
   starred?: boolean
   updatedAt?: number
   deletedAt?: number

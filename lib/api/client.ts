@@ -130,20 +130,26 @@ export type ApiUploadSession = {
   expiresAt: string
 }
 
-export function initUpload(token: string, input: { name: string; sizeBytes: number; mimeType: string; folderId: string | null }): Promise<{ upload: ApiUploadSession }> {
-  return apiJson<{ upload: ApiUploadSession }>(`/api/v1/spaces/${encodeURIComponent(token)}/uploads/init`, { body: input })
+/** Upload "tokens" starting with this prefix go through a public file request link instead of a space. */
+export const REQUEST_TOKEN_PREFIX = 'request:'
+const uploadsBase = (token: string) => token.startsWith(REQUEST_TOKEN_PREFIX)
+  ? `/api/v1/public/requests/${encodeURIComponent(token.slice(REQUEST_TOKEN_PREFIX.length))}/uploads`
+  : `/api/v1/spaces/${encodeURIComponent(token)}/uploads`
+
+export function initUpload(token: string, input: { name: string; sizeBytes: number; mimeType: string; folderId: string | null; uploaderName?: string }): Promise<{ upload: ApiUploadSession }> {
+  return apiJson<{ upload: ApiUploadSession }>(`${uploadsBase(token)}/init`, { body: input })
 }
 
 export function getUploadSession(token: string, uploadId: string): Promise<{ upload: ApiUploadSession }> {
-  return apiGet<{ upload: ApiUploadSession }>(`/api/v1/spaces/${encodeURIComponent(token)}/uploads/${encodeURIComponent(uploadId)}`)
+  return apiGet<{ upload: ApiUploadSession }>(`${uploadsBase(token)}/${encodeURIComponent(uploadId)}`)
 }
 
 export function completeUpload(token: string, uploadId: string): Promise<{ file: ApiFile }> {
-  return apiJson<{ file: ApiFile }>(`/api/v1/spaces/${encodeURIComponent(token)}/uploads/${encodeURIComponent(uploadId)}/complete`, { body: {} })
+  return apiJson<{ file: ApiFile }>(`${uploadsBase(token)}/${encodeURIComponent(uploadId)}/complete`, { body: {} })
 }
 
 export function cancelUpload(token: string, uploadId: string): Promise<{ cancelled: boolean }> {
-  return apiDelete<{ cancelled: boolean }>(`/api/v1/spaces/${encodeURIComponent(token)}/uploads/${encodeURIComponent(uploadId)}`)
+  return apiDelete<{ cancelled: boolean }>(`${uploadsBase(token)}/${encodeURIComponent(uploadId)}`)
 }
 
 export async function sha256Blob(blob: Blob): Promise<string> {
@@ -164,7 +170,7 @@ export function uploadChunkXhr(
   if (!baseUrl) return Promise.reject(new ApiError(503, 'SERVICE_UNAVAILABLE', 'The file service is not configured.'))
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('PUT', `${baseUrl}/api/v1/spaces/${encodeURIComponent(token)}/uploads/${encodeURIComponent(uploadId)}/chunks/${chunkIndex}`)
+    xhr.open('PUT', `${baseUrl}${uploadsBase(token)}/${encodeURIComponent(uploadId)}/chunks/${chunkIndex}`)
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('X-Checksum-Sha256', checksum)
     xhr.withCredentials = true

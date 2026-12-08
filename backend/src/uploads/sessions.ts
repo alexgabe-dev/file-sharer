@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { closeSync, createWriteStream, openSync, readSync, rmSync, statSync } from 'node:fs'
 import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type Database from 'better-sqlite3'
 import type { FileStorage } from '../storage/file-storage'
 import type { ProcessingQueue } from '../media/queue'
@@ -32,6 +32,8 @@ type SessionRow = {
   total_chunks: number
   uploaded_bytes: number
   status: string
+  request_id: string | null
+  uploader_name: string | null
   expires_at: string
   updated_at: string
 }
@@ -48,17 +50,42 @@ function readFirstBytes(path: string, count: number): Buffer {
 }
 
 function loadSession(db: Database.Database, spaceId: string, uploadId: string, allowTerminal = false): SessionRow {
-  const row = db.prepare('SELECT id, public_id, space_id, folder_id, original_name, total_size_bytes, chunk_size_bytes, total_chunks, uploaded_bytes, status, expires_at, updated_at FROM upload_sessions WHERE public_id = ? AND space_id = ?').get(uploadId, spaceId) as SessionRow | undefined
+  const row = db.prepare('SELECT id, public_id, space_id, folder_id, original_name, total_size_bytes, chunk_size_bytes, total_chunks, uploaded_bytes, status, expires_at, updated_at, request_id, uploader_name FROM upload_sessions WHERE public_id = ? AND space_id = ?').get(uploadId, spaceId) as SessionRow | undefined
   if (!row) throw new ApiError(404, 'UPLOAD_NOT_FOUND', 'This upload session does not exist.')
   if (!allowTerminal && new Date(row.expires_at).getTime() < Date.now()) throw new ApiError(410, 'UPLOAD_EXPIRED', 'This upload session has expired.')
   return row
 }
 
-export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSessionContext) {
-  const { db, storage, settings, processingQueue, requireSpace, fileResponseFor } = ctx
+/**
+ * Who is uploading where. The owner's routes take the folder from the request
+ * body; a file request link forces its own folder and only sees its own sessions.
+ */
+export type UploadScope = {
+  id: string
+  /** undefined: taken from the body; null: space root; string: forced folder. */
+  folderInternalId?: string | null
+  /** Set for file request links: sessions of other links/owners are invisible. */
+  requestId?: string
+  uploaderName?: string | null
+  imagesOnly?: boolean
+}
 
-  app.post('/api/v1/spaces/:token/uploads/init', async (request, reply) => {
-    const found = requireSpace((request.params as { token: string }).token)
+export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSessionContext) {
+  registerUploadEndpoints(app, ctx, '/api/v1/spaces/:token', (request) => ctx.requireSpace((request.params as { token: string }).token))
+}
+
+const isMedia = (mime: string) => mime.startsWith('image/') || mime.startsWith('video/')
+
+export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSessionContext, prefix: string, resolve: (request: FastifyRequest) => UploadScope) {
+  const { db, storage, settings, processingQueue, fileResponseFor } = ctx
+  const sessionFor = (scope: UploadScope, uploadId: string, allowTerminal = false) => {
+    const session = loadSession(db, scope.id, uploadId, allowTerminal)
+    if (scope.requestId !== undefined && session.request_id !== scope.requestId) throw new ApiError(404, 'UPLOAD_NOT_FOUND', 'This upload session does not exist.')
+    return session
+  }
+
+  app.post(`${prefix}/uploads/init`, async (request, reply) => {
+    const found = resolve(request)
     const body = (request.body ?? {}) as { name?: unknown; sizeBytes?: unknown; mimeType?: unknown; folderId?: unknown }
     const name = typeof body.name === 'string' ? body.name.trim() : ''
     const sizeBytes = typeof body.sizeBytes === 'number' ? body.sizeBytes : NaN
@@ -70,8 +97,11 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
     if (sizeBytes > settings.maxUploadBytes) throw new ApiError(413, 'FILE_TOO_LARGE', 'This file exceeds the upload limit.')
     if (!hasSufficientSpace(availableBytes(storage.getRoot()), sizeBytes, settings.minFreeDiskBytes)) throw new ApiError(507, 'INSUFFICIENT_SERVER_STORAGE', 'The server does not have enough free storage for this upload.')
 
+    if (found.imagesOnly && !(isMedia(mimeType ?? '') || /\.(jpe?g|png|gif|webp|heic|heif|avif|mp4|mov|webm|m4v|3gp)$/i.test(name))) throw new ApiError(400, 'IMAGES_ONLY', 'Only photos and videos can be uploaded here.')
+
     let folderInternalId: string | null = null
-    if (folderId) {
+    if (found.folderInternalId !== undefined) folderInternalId = found.folderInternalId
+    else if (folderId) {
       const folderRow = db.prepare('SELECT id FROM folders WHERE public_id = ? AND space_id = ? AND deleted_at IS NULL').get(folderId, found.id) as { id: string } | undefined
       if (!folderRow) throw new ApiError(400, 'INVALID_FOLDER', 'The target folder does not exist in this space.')
       folderInternalId = folderRow.id
@@ -90,21 +120,21 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
       const quota = quotaUsage(db, found.id)
       if (quota.filesCount + quota.reservedCount + 1 > settings.maxFilesPerSpace) throw new ApiError(409, 'QUOTA_FILES', 'This space has reached its file limit.')
       if (quota.filesBytes + quota.reservedBytes + sizeBytes > settings.maxSpaceStorageBytes) throw new ApiError(409, 'QUOTA_STORAGE', 'This space has reached its storage limit.')
-      db.prepare('INSERT INTO upload_sessions (id, public_id, space_id, folder_id, original_name, declared_mime_type, total_size_bytes, chunk_size_bytes, total_chunks, uploaded_bytes, status, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)')
-        .run(sessionId, publicId, found.id, folderInternalId, name, mimeType, sizeBytes, chunkSize, totalChunks, 'created', now, now, expiresAt)
+      db.prepare('INSERT INTO upload_sessions (id, public_id, space_id, folder_id, original_name, declared_mime_type, total_size_bytes, chunk_size_bytes, total_chunks, uploaded_bytes, status, created_at, updated_at, expires_at, request_id, uploader_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)')
+        .run(sessionId, publicId, found.id, folderInternalId, name, mimeType, sizeBytes, chunkSize, totalChunks, 'created', now, now, expiresAt, found.requestId ?? null, found.uploaderName ?? null)
     })()
 
     storage.ensureSessionDir(sessionId)
     return reply.code(201).send({ upload: { publicId, chunkSizeBytes: chunkSize, totalChunks, totalSizeBytes: sizeBytes, status: 'created', expiresAt } })
   })
 
-  app.put('/api/v1/spaces/:token/uploads/:uploadId/chunks/:chunkIndex', async (request) => {
-    const found = requireSpace((request.params as { token: string }).token)
+  app.put(`${prefix}/uploads/:uploadId/chunks/:chunkIndex`, async (request) => {
+    const found = resolve(request)
     const { uploadId, chunkIndex: rawIndex } = request.params as { uploadId: string; chunkIndex: string }
     const chunkIndex = Number(rawIndex)
     if (!Number.isInteger(chunkIndex) || chunkIndex < 0) throw new ApiError(400, 'INVALID_CHUNK', 'Invalid chunk index.')
 
-    const session = loadSession(db, found.id, uploadId)
+    const session = sessionFor(found, uploadId)
     if (chunkIndex >= session.total_chunks) throw new ApiError(400, 'INVALID_CHUNK', 'Chunk index is out of range.')
     if (session.status !== 'created' && session.status !== 'uploading') throw new ApiError(409, 'UPLOAD_INVALID_STATE', 'This upload is no longer accepting chunks.')
 
@@ -139,10 +169,10 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
     return { chunk: { index: chunkIndex, sizeBytes: data.length, received: true } }
   })
 
-  app.get('/api/v1/spaces/:token/uploads/:uploadId', async (request) => {
-    const found = requireSpace((request.params as { token: string }).token)
+  app.get(`${prefix}/uploads/:uploadId`, async (request) => {
+    const found = resolve(request)
     const { uploadId } = request.params as { uploadId: string }
-    const session = loadSession(db, found.id, uploadId, true)
+    const session = sessionFor(found, uploadId, true)
     const chunks = db.prepare('SELECT chunk_index FROM upload_chunks WHERE upload_session_id = ? ORDER BY chunk_index').all(session.id) as Array<{ chunk_index: number }>
     return {
       upload: {
@@ -158,10 +188,10 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
     }
   })
 
-  app.post('/api/v1/spaces/:token/uploads/:uploadId/complete', async (request) => {
-    const found = requireSpace((request.params as { token: string }).token)
+  app.post(`${prefix}/uploads/:uploadId/complete`, async (request) => {
+    const found = resolve(request)
     const { uploadId } = request.params as { uploadId: string }
-    const session = loadSession(db, found.id, uploadId)
+    const session = sessionFor(found, uploadId)
     const now = new Date().toISOString()
 
     // Atomically claim finalization; a concurrent complete call is rejected.
@@ -187,8 +217,9 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
         await pipeline(createReadStream(storage.chunkPath(session.id, index)), createWriteStream(assemblyPath, { flags }))
       }
 
-      const mimeType = resolveMimeType(readFirstBytes(assemblyPath, 512), session.original_name, settings.allowAnyFileType)
+      const mimeType = resolveMimeType(readFirstBytes(assemblyPath, 512), session.original_name, settings.allowAnyFileType && !found.imagesOnly)
       if (!mimeType) throw new ApiError(400, 'INVALID_FILE_TYPE', 'This file type is not supported.')
+      if (found.imagesOnly && !isMedia(mimeType)) throw new ApiError(400, 'IMAGES_ONLY', 'Only photos and videos can be uploaded here.')
 
       const { publicId } = finalizeUploadedFile({
         db, storage, settings, processingQueue,
@@ -199,7 +230,9 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
         sizeBytes: total,
         sourcePath: assemblyPath,
         sessionId: session.id,
+        uploaderName: session.uploader_name,
       })
+      if (session.request_id) db.prepare('UPDATE upload_requests SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(new Date().toISOString(), session.request_id)
 
       storage.removeSessionDir(session.id)
       return { file: fileResponseFor(publicId) }
@@ -211,10 +244,10 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
     }
   })
 
-  app.delete('/api/v1/spaces/:token/uploads/:uploadId', async (request) => {
-    const found = requireSpace((request.params as { token: string }).token)
+  app.delete(`${prefix}/uploads/:uploadId`, async (request) => {
+    const found = resolve(request)
     const { uploadId } = request.params as { uploadId: string }
-    const session = loadSession(db, found.id, uploadId, true)
+    const session = sessionFor(found, uploadId, true)
     if (session.status === 'complete') throw new ApiError(409, 'UPLOAD_INVALID_STATE', 'This upload has already completed.')
     const now = new Date().toISOString()
     db.prepare("UPDATE upload_sessions SET status = 'cancelled', updated_at = ? WHERE id = ?").run(now, session.id)

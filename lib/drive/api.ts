@@ -1,7 +1,7 @@
 import { apiBaseUrl, apiDelete, apiGet, apiJson } from '@/lib/api/client'
 import type { ApiFile, ApiFolder } from '@/lib/api/types'
 
-export type SpaceSummary = { token: string; name: string; kind: 'drive' | 'vault' | 'space'; locked: boolean }
+export type SpaceSummary = { token: string; name: string; kind: 'drive' | 'vault' | 'space'; locked: boolean; custom?: boolean }
 export type Usage = { usedBytes: number; fileCount: number; trashBytes: number; trashCount: number; quotaBytes: number; maxFiles: number; maxUploadBytes: number }
 export type ShareLink = {
   id: string; token: string; kind: 'file' | 'folder'; targetId: string | null; targetName: string
@@ -14,6 +14,10 @@ const space = (token: string) => `/api/v1/spaces/${encodeURIComponent(token)}`
 export const listSpaces = () => apiGet<SpaceSummary[]>('/api/v1/spaces')
 export const unlockSpace = (token: string, password: string) => apiJson<{ unlocked: boolean }>(`${space(token)}/unlock`, { body: { password } })
 export const lockSpace = (token: string) => apiJson<{ locked: boolean }>(`${space(token)}/lock`, { body: {} })
+// Owner-created protected folders
+export const createVault = (name: string, password: string) => apiJson<{ space: SpaceSummary }>('/api/v1/spaces', { body: { name, password } })
+export const updateVault = (token: string, changes: { name?: string; password?: string }) => apiJson<{ space: SpaceSummary }>(space(token), { method: 'PATCH', body: changes })
+export const deleteVault = (token: string) => apiDelete<{ deleted: boolean }>(space(token))
 export const getUsage = (token: string) => apiGet<Usage>(`${space(token)}/usage`)
 
 export const createFolder = (token: string, name: string, parentId: string | null) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders`, { body: { name, parentId } })
@@ -54,3 +58,19 @@ export const unlockPublicShare = (shareToken: string, password: string) => apiJs
 export const publicContentUrl = (shareToken: string, fileId: string, download = false) => `${apiBaseUrl()}${publicBase(shareToken)}/files/${encodeURIComponent(fileId)}/content${download ? '?download=1' : ''}`
 export const publicThumbnailUrl = (shareToken: string, fileId: string) => `${apiBaseUrl()}${publicBase(shareToken)}/files/${encodeURIComponent(fileId)}/thumbnail`
 export const publicZipUrl = (shareToken: string) => `${apiBaseUrl()}${publicBase(shareToken)}/download`
+
+// ---- File request links (anyone can upload into one folder, sees nothing) ----
+
+export type UploadRequest = {
+  id: string; token: string; title: string; message: string | null; folderId: string | null; folderName: string | null
+  hasPassword: boolean; imagesOnly: boolean; expiresAt: string | null; createdAt: string; uploadCount: number; lastUploadAt: string | null
+}
+export const listRequests = (token: string) => apiGet<UploadRequest[]>(`${space(token)}/requests`)
+export const createRequest = (token: string, input: { title: string; message?: string; folderId: string | null; password?: string; expiresInDays: number | null; imagesOnly: boolean }) => apiJson<{ request: UploadRequest }>(`${space(token)}/requests`, { body: input })
+export const revokeRequest = (token: string, id: string) => apiDelete<{ revoked: boolean }>(`${space(token)}/requests/${encodeURIComponent(id)}`)
+export const requestUrl = (requestToken: string) => `${typeof window === 'undefined' ? '' : window.location.origin}/feltoltes/${encodeURIComponent(requestToken)}`
+
+export type PublicRequest = { title: string; message: string | null; imagesOnly: boolean; expiresAt: string | null; maxFileBytes: number; chunkSizeBytes: number }
+const requestBase = (requestToken: string) => `/api/v1/public/requests/${encodeURIComponent(requestToken)}`
+export const getPublicRequest = (requestToken: string) => apiGet<PublicRequest>(requestBase(requestToken))
+export const unlockPublicRequest = (requestToken: string, password: string) => apiJson<{ unlocked: boolean }>(`${requestBase(requestToken)}/unlock`, { body: { password } })
