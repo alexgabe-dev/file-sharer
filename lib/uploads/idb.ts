@@ -54,8 +54,17 @@ async function withStore<T>(storeName: string, mode: IDBTransactionMode, run: (s
   }
 }
 
-export async function putUploadRecord(record: PersistedUpload): Promise<void> {
-  await withStore(RECORDS, 'readwrite', (store) => store.put(record))
+// Record writes and deletes run one after another in call order. Each call opens its own connection,
+// so without this a delete issued after a put could land first and a cancelled upload would come back.
+let recordChain: Promise<unknown> = Promise.resolve()
+function serial<T>(run: () => Promise<T>): Promise<T> {
+  const next = recordChain.then(run, run)
+  recordChain = next.catch(() => {})
+  return next
+}
+
+export function putUploadRecord(record: PersistedUpload): Promise<void> {
+  return serial(async () => { await withStore(RECORDS, 'readwrite', (store) => store.put(record)) })
 }
 
 export async function getUploadRecords(): Promise<PersistedUpload[]> {
@@ -63,8 +72,8 @@ export async function getUploadRecords(): Promise<PersistedUpload[]> {
   return result as PersistedUpload[]
 }
 
-export async function deleteUploadRecord(localId: string): Promise<void> {
-  await withStore(RECORDS, 'readwrite', (store) => store.delete(localId))
+export function deleteUploadRecord(localId: string): Promise<void> {
+  return serial(async () => { await withStore(RECORDS, 'readwrite', (store) => store.delete(localId)) })
 }
 
 export async function putUploadBlob(localId: string, blob: Blob): Promise<void> {
@@ -77,7 +86,11 @@ export async function getUploadBlob(localId: string): Promise<Blob | undefined> 
   return entry?.blob
 }
 
-export async function deleteUpload(localId: string): Promise<void> {
+export function deleteUpload(localId: string): Promise<void> {
+  return serial(() => deleteBoth(localId))
+}
+
+async function deleteBoth(localId: string): Promise<void> {
   const db = await openDb()
   try {
     await new Promise<void>((resolve, reject) => {

@@ -304,3 +304,14 @@ html.vz [role='dialog']:focus-visible { outline: none; }
 .vz-docx-host .vz-docx-wrapper { background: transparent !important; padding: 0 0 1rem !important; display: flex; flex-direction: column; align-items: center; gap: 1rem; }
 .vz-docx-host section.vz-docx { margin: 0 !important; border-radius: 4px; box-shadow: 0 10px 40px -12px #000 !important; color: #111; }
 .vz-docx-host a[href] { color: #0b57d0; }
+
+/* Upload panel: springs up from the bottom the moment files are picked; rows cascade in. */
+@keyframes vz-upload-in { 0% { opacity: 0; transform: translateY(28px) scale(.94); filter: blur(4px) } 60% { opacity: 1; filter: blur(0) } 100% { opacity: 1; transform: none } }
+@keyframes vz-upload-row { from { opacity: 0; transform: translateX(14px) } to { opacity: 1; transform: none } }
+@keyframes vz-upload-shimmer { from { background-position: -200% 0 } to { background-position: 200% 0 } }
+@keyframes vz-upload-pop { 0% { filter: brightness(1) } 40% { filter: brightness(1.8) } 100% { filter: brightness(1) } }
+.vz-upload-panel { animation: vz-upload-in 520ms cubic-bezier(.2,.9,.25,1.15) both; transform-origin: bottom right }
+.vz-upload-row { animation: vz-upload-row 320ms cubic-bezier(.2,.8,.2,1) both }
+.vz-upload-bar[data-live] { background-image: linear-gradient(90deg, transparent 0%, #ffffff80 50%, transparent 100%); background-size: 200% 100%; background-repeat: no-repeat; animation: vz-upload-shimmer 1.4s linear infinite }
+.vz-upload-done { animation: vz-upload-pop 600ms ease-out }
+@media (prefers-reduced-motion: reduce) { .vz-upload-panel, .vz-upload-row, .vz-upload-bar[data-live], .vz-upload-done { animation: none } }
