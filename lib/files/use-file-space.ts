@@ -163,7 +163,9 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
       const record: PersistedUpload = { localId: id, uploadId: null, token: remoteToken ?? '', name: file.name, sizeBytes: file.size, kind: item.kind, folderId, lastModified: file.lastModified, chunkSizeBytes: 0, totalChunks: 0, receivedChunks: [], createdAt: Date.now() }
       entries.push({ item, file, record })
     }
-    setQueue((items) => [...rejected, ...entries.map((entry) => entry.item), ...items])
+    // Added while everything is paused: they wait as paused, and start with "Összes folytatása".
+    const status: UploadItem['status'] = pausedRef.current ? 'paused' : 'queued'
+    setQueue((items) => [...rejected, ...entries.map((entry) => ({ ...entry.item, status })), ...items])
     if (remoteToken) {
       entries.forEach((entry) => {
         const id = entry.item.id
@@ -226,9 +228,18 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
 
   const resumeUpload = useCallback((id: string) => {
     const engine = engines.current.get(id)
-    if (engine) engine.resume()
-    else void restoreAndStart(id).catch(() => {})
-  }, [restoreAndStart])
+    if (engine) { engine.resume(); return }
+    // Waiting in line while everything was paused: start this one now.
+    const waiting = pending.current.find((entry) => entry.item.id === id)
+    if (waiting && remoteToken) {
+      pending.current = pending.current.filter((entry) => entry !== waiting)
+      activeUploads.current += 1
+      updateItem(id, { status: 'queued' })
+      startEngine(remoteToken, waiting.item, waiting.file, waiting.record)
+      return
+    }
+    void restoreAndStart(id).catch(() => {})
+  }, [restoreAndStart, remoteToken, startEngine, updateItem])
 
   const retryUpload = useCallback((id: string) => {
     void restoreAndStart(id).catch(() => {})
@@ -258,12 +269,18 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
   const pauseAll = useCallback(() => {
     pausedRef.current = true
     engines.current.forEach((engine) => engine.pause())
+    // Files still waiting their turn are paused too, so nothing reads "Várakozik" while everything stands still.
+    const waiting = new Set(pending.current.map((entry) => entry.item.id))
+    setQueue((items) => items.map((item) => item.status === 'queued' && waiting.has(item.id) ? { ...item, status: 'paused' } : item))
   }, [])
 
   const resumeAll = useCallback(() => {
     pausedRef.current = false
     engines.current.forEach((engine) => engine.resume())
-    queue.filter((item) => item.status === 'paused' && !engines.current.has(item.id)).forEach((item) => { void restoreAndStart(item.id).catch(() => {}) })
+    const waiting = new Set(pending.current.map((entry) => entry.item.id))
+    setQueue((items) => items.map((item) => item.status === 'paused' && waiting.has(item.id) ? { ...item, status: 'queued' } : item))
+    // Paused after a reload: no engine and not waiting in line, so it starts again from its saved state.
+    queue.filter((item) => item.status === 'paused' && !engines.current.has(item.id) && !waiting.has(item.id)).forEach((item) => { void restoreAndStart(item.id).catch(() => {}) })
     pumpRef.current()
   }, [queue, restoreAndStart])
 

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, LogOut, Pause, Play, Plus, RotateCcw, Settings2, Square, Star, Trash2, Unlock, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, LogOut, Pause, Play, Plus, RotateCcw, CircleX, Settings2, Star, Trash2, Unlock, X } from 'lucide-react'
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
@@ -93,7 +93,7 @@ export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPau
     <header className="vz-bar flex items-center gap-3 px-4 py-2.5">
       <div className="min-w-0 flex-1"><p className="truncate text-sm">{title}</p>{eta > 0 && <p className="truncate text-[0.6875rem] tabular-nums text-[#7d878e]">{formatBytes(rate)}/s · {formatEta(eta)}</p>}</div>
       {uploading ? <button onClick={onPauseAll} aria-label="Összes szüneteltetése" title="Összes szüneteltetése" className={iconButton}><Pause className="size-3.5" /></button> : paused > 0 ? <button onClick={onResumeAll} aria-label="Összes folytatása" title="Összes folytatása" className={iconButton}><Play className="size-3.5" /></button> : null}
-      {(active > 0 || paused > 0) && <button onClick={onCancelAll} aria-label="Összes megszakítása" title="Összes megszakítása" className={`${iconButton} hover:!text-[#ff5c35]`}><Square className="size-3.5" /></button>}
+      {(active > 0 || paused > 0) && <button onClick={onCancelAll} aria-label="Összes feltöltés megszakítása" title="Összes feltöltés megszakítása" className={`${iconButton} hover:!text-[#ff5c35]`}><CircleX className="size-4" /></button>}
       {active === 0 && paused === 0 && <button onClick={onClearFinished} className="text-xs text-[#92969b] hover:text-[#ff5c35]">Bezárás</button>}
       <button onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? 'Kinyitás' : 'Összecsukás'} aria-expanded={!collapsed} className={iconButton}><ChevronDown className={`size-4 transition ${collapsed ? 'rotate-180' : ''}`} /></button>
     </header>
