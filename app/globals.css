@@ -265,15 +265,33 @@ html.vz .confirm-pop, html.vz .drive-menu { background: #161a20; border-color: #
 [data-selecting='true'] [data-action='toggle'] { opacity: 1; }
 .vz-marquee { position: fixed; z-index: 40; pointer-events: none; border: 1px solid #ff5c35; background: #ff5c351a; border-radius: 2px; }
 
-@keyframes vz-selbar-in { from { opacity: 0; scale: .96; } }
-.vz-selbar { animation: vz-selbar-in .18s cubic-bezier(.2,.8,.2,1); }
+/* Phone layout: checkboxes stay out of the way until a long press starts a selection,
+   then slide in while the names make room. */
+.drive-item { -webkit-touch-callout: none; }
+@media (hover: none), (max-width: 767px) {
+  .vz-check {
+    width: 0; min-width: 0; margin-right: -0.75rem; opacity: 0 !important; transform: scale(.4); pointer-events: none; overflow: visible;
+    transition: width .32s cubic-bezier(.16,1,.3,1), margin .32s cubic-bezier(.16,1,.3,1), opacity .18s ease, transform .32s cubic-bezier(.34,1.56,.64,1), background-color .15s, border-color .15s;
+  }
+  [data-selecting] .vz-check { width: 1.25rem; margin-right: 0; opacity: 1 !important; transform: none; pointer-events: auto; }
+  .drive-card .vz-check { margin-right: 0; }
+  [data-selecting] .drive-item .vz-check { transition-delay: calc(var(--vz-i, 0) * 18ms); }
+}
+@media (prefers-reduced-motion: reduce) { .vz-check { transition: none !important; } }
+/* Selection bar rises from the bottom edge; the mobile + button sinks away while it is up. */
+@keyframes vz-selbar-in { from { opacity: 0; transform: translateY(calc(100% + 1.5rem)) scale(.98); } }
+.vz-selbar { animation: vz-selbar-in .34s cubic-bezier(.16,1,.3,1); }
+@keyframes vz-fab-in { from { opacity: 0; transform: translateY(calc(100% + 2rem)); } }
+.vz-fab { animation: vz-fab-in .38s cubic-bezier(.16,1,.3,1) .08s backwards; transition: transform .38s cubic-bezier(.16,1,.3,1) .12s, opacity .25s ease .12s; }
+.vz-fab:active { transform: scale(.94); transition-delay: 0s; }
+.vz-fab[data-away] { transform: translateY(calc(100% + 2rem)); opacity: 0; pointer-events: none; transition: transform .22s cubic-bezier(.4,0,1,1), opacity .18s ease; }
 
 /* Quick Look style open */
 @keyframes vz-quicklook-in { from { opacity: 0; scale: .985; } }
 .vz-quicklook { animation: vz-quicklook-in .16s cubic-bezier(.2,.8,.2,1); }
 /* Folder / view changes cross-fade (View Transitions API) */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .14s; animation-timing-function: cubic-bezier(.2,.8,.2,1); }
-@media (prefers-reduced-motion: reduce) { .vz-quicklook, .vz-selbar { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .vz-quicklook, .vz-selbar, .vz-fab { animation: none; transition: none; } }
 @keyframes vz-peek-in { from { opacity: 0; scale: .96; } }
 .vz-peek { animation: vz-peek-in .14s cubic-bezier(.2,.8,.2,1); transform-origin: left center; }
 @media (prefers-reduced-motion: reduce) { .vz-peek { animation: none; } }

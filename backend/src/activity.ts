@@ -31,7 +31,7 @@ export function logActivity(db: Database.Database, who: Actor, entry: ActivityEn
   try {
     if (MERGEABLE.has(entry.action)) {
       const since = new Date(now.getTime() - MERGE_WINDOW_MS).toISOString()
-      const recent = db.prepare(`SELECT id FROM activity_log WHERE action = ? AND actor = ? AND COALESCE(actor_name, '') = ? AND COALESCE(session_id, '') = ? AND COALESCE(space_id, '') = ? AND COALESCE(detail, '') = ? AND COALESCE(ip, '') = ? AND at >= ? ORDER BY id DESC LIMIT 1`)
+      const recent = db.prepare(`SELECT id FROM activity_log WHERE notified_at IS NULL AND action = ? AND actor = ? AND COALESCE(actor_name, '') = ? AND COALESCE(session_id, '') = ? AND COALESCE(space_id, '') = ? AND COALESCE(detail, '') = ? AND COALESCE(ip, '') = ? AND at >= ? ORDER BY id DESC LIMIT 1`)
         .get(entry.action, who.actor, who.name ?? '', who.sessionId ?? '', entry.spaceId ?? '', entry.detail ?? '', ip ?? '', since) as { id: number } | undefined
       if (recent) {
         db.prepare('UPDATE activity_log SET count = count + ?, at = ?, target_name = COALESCE(?, target_name) WHERE id = ?').run(count, at, entry.target ?? null, recent.id)

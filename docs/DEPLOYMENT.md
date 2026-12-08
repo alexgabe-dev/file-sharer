@@ -106,6 +106,23 @@ NEXT_PUBLIC_API_BASE_URL=https://api.tarhely.vizitor.hu
 
 Drive mode sends `noindex`, `no-referrer`, HSTS and a strict CSP, serves `robots.txt` with `Disallow: /`, and has no analytics.
 
+### E-mail értesítés feltöltésekről
+
+Ha valaki fájlkérő linken vagy a közös jelszóval tölt fel, a backend egy összesítő levelet küld
+(„Kati 12 fájlt töltött fel a »Képek Barnusról« fájlkérő linken”). Egy menetből egy levél lesz:
+10 perc csend után megy ki. A levél fájlneveket nem tartalmaz. Kikapcsolva marad, amíg ezek nincsenek beállítva:
+
+```
+SMTP_URL=smtps://felhasznalo:jelszo@smtp.example.com:465
+NOTIFY_EMAIL_TO=te@example.com
+NOTIFY_EMAIL_FROM="vizitor tárhely <noreply@vizitor.hu>"   # nem kötelező
+PUBLIC_APP_URL=https://tarhely.vizitor.hu                   # a levélben lévő link, nem kötelező
+NOTIFY_QUIET_MS=600000                                      # legalább 10 perc
+```
+
+A jelszóban lévő különleges karaktereket URL-kódolni kell (pl. `@` → `%40`). Ha a küldés nem sikerül,
+a backend percenként újrapróbálja, két nap után elengedi.
+
 ## File slugs
 
 Every file receives a permanent, URL-safe slug (e.g. `balaton-2024-7k3m9x`) that powers the canonical frontend URL `https://barnus.vizitor.hu/f/<slug>`. Slugs are generated server-side, are unique, never expose internal IDs, and are immutable. `backend:migrate` also backfills slugs for pre-existing files (idempotent).

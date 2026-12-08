@@ -30,6 +30,7 @@ import { registerDriveRoutes } from './files/drive-routes'
 import { registerShareRoutes } from './shares/routes'
 import { registerRequestRoutes } from './uploads/requests'
 import { actorOf, deviceLabel, logActivity } from './activity'
+import { runDigest, smtpSender } from './notify'
 import { lockSpace, ownerConfigured, spaceAccess, unlockSpace, type AccessSession } from './auth/access'
 
 declare module 'fastify' {
@@ -193,6 +194,21 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   const authSessionInterval = setInterval(sessionCleanup, settings.uploadSessionCleanupIntervalMs)
   authSessionInterval.unref()
   app.addHook('onClose', () => clearInterval(authSessionInterval))
+
+  // E-mail digest of uploads by others; off unless SMTP and a recipient are configured.
+  if (settings.smtpUrl && settings.notifyEmailTo) {
+    const send = smtpSender(settings.smtpUrl, settings.notifyEmailFrom || `vizitor tárhely <${settings.notifyEmailTo}>`, settings.notifyEmailTo)
+    const appUrl = settings.publicAppUrl || settings.frontendOrigins.find((origin) => origin.includes('tarhely')) || settings.frontendOrigins[0] || ''
+    let sending = false
+    const digest = async () => {
+      if (sending) return
+      sending = true
+      try { await runDigest(db, send, { quietMs: settings.notifyQuietMs, appUrl }) } catch (error) { app.log.warn({ err: error }, 'upload digest e-mail failed; will retry') } finally { sending = false }
+    }
+    const digestInterval = setInterval(() => { void digest() }, 60_000)
+    digestInterval.unref()
+    app.addHook('onClose', () => clearInterval(digestInterval))
+  }
 
   // Requeue media jobs interrupted by a previous shutdown/restart.
   for (const id of mediaProcessor.findReconcileableIds()) processingQueue.enqueue(id)
