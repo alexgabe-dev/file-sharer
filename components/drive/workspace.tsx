@@ -18,6 +18,7 @@ import { FileCard, fileKey, FolderCard, folderKey, ListRow } from './items'
 import { FileGlyph, FolderGlyph } from './file-icon'
 import { Peek } from './peek'
 import { DetailsPanel, type DetailsTarget } from './details'
+import { ActivityView } from './activity'
 
 type SortKey = 'name' | 'modified' | 'size'
 type Nav = { section: Section; folderId: string | null }
@@ -34,7 +35,7 @@ function readNav(): Nav {
   if (typeof window === 'undefined') return { section: 'drive', folderId: null }
   const params = new URLSearchParams(window.location.search)
   const view = params.get('v') as Section | null
-  return { section: view && ['drive', 'starred', 'recent', 'shared', 'trash'].includes(view) ? view : 'drive', folderId: params.get('f') }
+  return { section: view && ['drive', 'starred', 'recent', 'shared', 'activity', 'trash'].includes(view) ? view : 'drive', folderId: params.get('f') }
 }
 
 function readPref<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
@@ -620,7 +621,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const viewerFile = viewerIndex >= 0 ? viewerFiles[viewerIndex] : viewerId ? fileById.get(viewerId) : undefined
 
   // ---- Render -------------------------------------------------------------------
-  const sectionTitle = searching ? 'Keresés' : nav.section === 'drive' ? (currentFolder?.name ?? (summary.kind === 'drive' ? 'Saját meghajtó' : summary.name)) : { starred: 'Csillagozott', recent: 'Legutóbbiak', shared: 'Megosztott linkek', trash: 'Kuka', drive: '' }[nav.section]
+  const sectionTitle = searching ? 'Keresés' : nav.section === 'drive' ? (currentFolder?.name ?? (summary.kind === 'drive' ? 'Saját meghajtó' : summary.name)) : { starred: 'Csillagozott', recent: 'Legutóbbiak', shared: 'Megosztott linkek', activity: 'Napló', trash: 'Kuka', drive: '' }[nav.section]
   const eyebrow = summary.kind === 'vault' ? 'Védett mappa' : null
   const totalShown = shownFolders.length + shownFiles.length
   const selectedBytes = useMemo(() => [...selected].reduce((sum, key) => sum + (key.startsWith('f:') ? fileById.get(key.slice(2))?.sizeBytes ?? 0 : 0), 0), [selected, fileById])
@@ -651,7 +652,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   }, [uploadsRunning])
 
   // Browser tab title follows the open folder / view.
-  const tabTitle = searching ? `„${query.trim()}”` : nav.section === 'drive' ? (nav.folderId ? folderById.get(nav.folderId)?.name : undefined) ?? (summary.kind === 'drive' ? 'Saját meghajtó' : summary.name) : { starred: 'Csillagozott', recent: 'Legutóbbiak', shared: 'Megosztott linkek', trash: 'Kuka', drive: '' }[nav.section]
+  const tabTitle = searching ? `„${query.trim()}”` : nav.section === 'drive' ? (nav.folderId ? folderById.get(nav.folderId)?.name : undefined) ?? (summary.kind === 'drive' ? 'Saját meghajtó' : summary.name) : { starred: 'Csillagozott', recent: 'Legutóbbiak', shared: 'Megosztott linkek', activity: 'Napló', trash: 'Kuka', drive: '' }[nav.section]
   useEffect(() => { document.title = `${tabTitle} – vizitor tárhely` }, [tabTitle])
 
   // ---- Select all (header checkbox, toolbar button, ⌘/Ctrl+A) -----------------
@@ -744,7 +745,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
           </div>
         </div>
 
-        {nav.section === 'shared' ? <><RequestLinks requests={requests} pathOf={pathOf} onCopy={async (link) => { await copyText(requestUrl(link.token)); notify('Link vágólapra másolva') }} onRevoke={(link) => void run(async () => { await revokeRequest(link.spaceToken, link.id); refreshRequests() }, 'Link visszavonva')} onOpen={(link) => { if (link.spaceToken === token) setNav({ section: 'drive', folderId: link.folderId }); else onSpace(link.spaceToken, { section: 'drive', folderId: link.folderId }) }} currentToken={token} /><SharedLinks shares={shares} fileById={fileById} folderById={folderById} pathOf={pathOf} onCopy={async (link) => { try { await navigator.clipboard.writeText(shareUrl(link.token)); notify('Link vágólapra másolva') } catch { window.prompt('Link másolása:', shareUrl(link.token)) } }} onRevoke={(link) => void run(async () => { await revokeShare(token, link.id); refreshShares() }, 'Link visszavonva')} onOpen={(link) => {
+        {nav.section === 'activity' ? <ActivityView notify={notify} /> : nav.section === 'shared' ? <><RequestLinks requests={requests} pathOf={pathOf} onCopy={async (link) => { await copyText(requestUrl(link.token)); notify('Link vágólapra másolva') }} onRevoke={(link) => void run(async () => { await revokeRequest(link.spaceToken, link.id); refreshRequests() }, 'Link visszavonva')} onOpen={(link) => { if (link.spaceToken === token) setNav({ section: 'drive', folderId: link.folderId }); else onSpace(link.spaceToken, { section: 'drive', folderId: link.folderId }) }} currentToken={token} /><SharedLinks shares={shares} fileById={fileById} folderById={folderById} pathOf={pathOf} onCopy={async (link) => { try { await navigator.clipboard.writeText(shareUrl(link.token)); notify('Link vágólapra másolva') } catch { window.prompt('Link másolása:', shareUrl(link.token)) } }} onRevoke={(link) => void run(async () => { await revokeShare(token, link.id); refreshShares() }, 'Link visszavonva')} onOpen={(link) => {
           if (!link.targetId) return
           if (link.kind === 'folder') setNav({ section: 'drive', folderId: link.targetId })
           else { const file = fileById.get(link.targetId); setNav({ section: 'drive', folderId: file && file.folderId !== 'all' ? file.folderId : null }); window.setTimeout(() => setSelected(new Set([fileKey(link.targetId as string)])), 0) }
@@ -797,7 +798,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       </div>
 
       {/* Mobile create button */}
-      {!inTrash && nav.section !== 'shared' && selection.count === 0 && <button onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ at: { x: rect.right - 230, y: rect.top - 190 }, entries: createEntries }) }} aria-label="Új" className="fixed bottom-6 right-5 z-30 flex size-14 items-center justify-center rounded-full bg-[#ff5c35] text-[#1c1612] shadow-[0_12px_40px_-8px_#ff5c3580] transition active:scale-95 sm:hidden" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}><Plus className="size-6" strokeWidth={2.25} /></button>}
+      {!inTrash && nav.section !== 'shared' && nav.section !== 'activity' && selection.count === 0 && <button onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ at: { x: rect.right - 230, y: rect.top - 190 }, entries: createEntries }) }} aria-label="Új" className="fixed bottom-6 right-5 z-30 flex size-14 items-center justify-center rounded-full bg-[#ff5c35] text-[#1c1612] shadow-[0_12px_40px_-8px_#ff5c3580] transition active:scale-95 sm:hidden" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}><Plus className="size-6" strokeWidth={2.25} /></button>}
     </main>
     {/* Details: docked on wide screens, sliding sheet on smaller ones */}
     {details && <aside aria-label="Részletek" className="vz-details sticky top-0 hidden h-dvh w-80 shrink-0 border-l border-[#ffffff0d] bg-[#0e1014] xl:block">{detailsPanel}</aside>}

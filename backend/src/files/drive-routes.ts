@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import type Database from 'better-sqlite3'
 import { ApiError } from '../errors'
 import { availableBytes } from '../ops/disk'
+import { actorOf, logActivity } from '../activity'
 import type { config } from '../config'
 import type { FileStorage } from '../storage/file-storage'
 import { chunked, cleanName, FILE_SELECT, fileResponse, FOLDER_SELECT, folderResponse, folderSubtreeIds, isAncestorOrSelf, type FileRow, type FolderRow, type SpaceRow } from './model'
@@ -119,6 +120,7 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     const id = randomUUID()
     const now = new Date().toISOString()
     db.prepare('INSERT INTO folders (id, public_id, space_id, parent_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, randomUUID(), found.id, parent?.id ?? null, name, now, now)
+    logActivity(db, actorOf(request), { action: 'folder_create', spaceId: found.id, target: name, detail: parent?.name ?? null }, request.ip)
     return reply.code(201).send({ folder: folderResponse(folderByInternal.get(id) as FolderRow) })
   })
 
@@ -146,6 +148,8 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
       // Starring is not a modification: only a rename or move bumps updated_at.
       const touched = name !== folder.name || parentId !== folder.parent_id
       db.prepare('UPDATE folders SET name = ?, parent_id = ?, starred = ?, updated_at = ? WHERE id = ?').run(name, parentId, starred, touched ? now : folder.updated_at, folder.id)
+      if (name !== folder.name) logActivity(db, actorOf(request), { action: 'rename', spaceId: found.id, target: name, detail: folder.name }, request.ip)
+      if (parentId !== folder.parent_id) logActivity(db, actorOf(request), { action: 'move', spaceId: found.id, target: name, detail: parentId ? (db.prepare('SELECT name FROM folders WHERE id = ?').get(parentId) as { name: string }).name : null }, request.ip)
     })()
     return { folder: folderResponse(folderByInternal.get(folder.id) as FolderRow) }
   })
@@ -172,6 +176,8 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     const starred = typeof body.starred === 'boolean' ? Number(body.starred) : file.starred
     const touched = name !== file.original_name || folderId !== file.folder_id
     db.prepare('UPDATE files SET original_name = ?, folder_id = ?, starred = ?, updated_at = ? WHERE id = ?').run(name, folderId, starred, touched ? new Date().toISOString() : file.updated_at, file.id)
+    if (name !== file.original_name) logActivity(db, actorOf(request), { action: 'rename', spaceId: found.id, target: name, detail: file.original_name }, request.ip)
+    if (folderId !== file.folder_id) logActivity(db, actorOf(request), { action: 'move', spaceId: found.id, target: name, detail: folderId ? (db.prepare('SELECT name FROM folders WHERE id = ?').get(folderId) as { name: string }).name : null }, request.ip)
     return { file: fileResponse(fileById.get(found.id, file.public_id) as FileRow) }
   })
 
@@ -181,11 +187,13 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     const { ids, folderIds } = requireIds(body)
     const target = targetFolder(found.id, body.targetFolderId)
     const now = new Date().toISOString()
+    const names: string[] = []
     db.transaction(() => {
       for (const id of ids) {
         const file = loadFile(found.id, id)
         if (file.deleted_at) continue
         db.prepare('UPDATE files SET folder_id = ?, updated_at = ? WHERE id = ?').run(target?.id ?? null, now, file.id)
+        names.push(file.original_name)
       }
       for (const id of folderIds) {
         const folder = loadFolder(found.id, id)
@@ -193,8 +201,10 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
         if (target && isAncestorOrSelf(db, folder.id, target.id)) throw new ApiError(400, 'INVALID_MOVE', 'A folder cannot be moved into itself.')
         const name = availableFolderName(found.id, target?.id ?? null, folder.name, folder.id)
         db.prepare('UPDATE folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?').run(target?.id ?? null, name, now, folder.id)
+        names.push(name)
       }
     })()
+    if (names.length) logActivity(db, actorOf(request), { action: 'move', spaceId: found.id, target: names[0], count: names.length, detail: target?.name ?? null }, request.ip)
     return { moved: ids.length + folderIds.length }
   })
 
@@ -205,18 +215,21 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     const { ids, folderIds } = requireIds(request.body as IdsBody | undefined)
     const now = new Date().toISOString()
     const moved: FileRow[] = []
+    const trashedNames: string[] = []
     db.transaction(() => {
       for (const id of ids) {
         const row = loadFile(found.id, id)
         if (row.deleted_at) continue
         db.prepare('UPDATE files SET deleted_at = ? WHERE id = ?').run(now, row.id)
         moved.push({ ...row, deleted_at: now })
+        trashedNames.push(row.original_name)
       }
       // A trashed folder takes its whole subtree with it, stamped with the same
       // time so a restore brings back exactly what was removed together.
       for (const id of folderIds) {
         const folder = loadFolder(found.id, id)
         if (folder.deleted_at) continue
+        trashedNames.push(folder.name)
         for (const part of chunked(folderSubtreeIds(db, folder.id))) {
           const marks = part.map(() => '?').join(',')
           db.prepare(`UPDATE folders SET deleted_at = ? WHERE deleted_at IS NULL AND id IN (${marks})`).run(now, ...part)
@@ -224,6 +237,7 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
         }
       }
     })()
+    if (trashedNames.length) logActivity(db, actorOf(request), { action: 'trash', spaceId: found.id, target: trashedNames[0], count: trashedNames.length }, request.ip)
     return { files: moved.map(fileResponse), folders: folderIds.length }
   })
 
@@ -232,6 +246,7 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     const { ids, folderIds } = requireIds(request.body as IdsBody | undefined)
     const now = new Date().toISOString()
     const restored: FileRow[] = []
+    const restoredNames: string[] = []
     db.transaction(() => {
       for (const id of ids) {
         const row = loadFile(found.id, id)
@@ -240,6 +255,7 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
         const parentDeleted = row.folder_id ? Boolean(db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NOT NULL').get(row.folder_id)) : false
         db.prepare('UPDATE files SET deleted_at = NULL, folder_id = ?, updated_at = ? WHERE id = ?').run(parentDeleted ? null : row.folder_id, now, row.id)
         restored.push({ ...row, deleted_at: null })
+        restoredNames.push(row.original_name)
       }
       for (const id of folderIds) {
         const folder = loadFolder(found.id, id)
@@ -248,6 +264,7 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
         const parentDeleted = folder.parent_id ? Boolean(db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NOT NULL').get(folder.parent_id)) : false
         const parentId = parentDeleted ? null : folder.parent_id
         const name = availableFolderName(found.id, parentId, folder.name, folder.id)
+        restoredNames.push(name)
         db.prepare('UPDATE folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?').run(parentId, name, now, folder.id)
         for (const part of chunked(folderSubtreeIds(db, folder.id))) {
           const marks = part.map(() => '?').join(',')
@@ -256,6 +273,7 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
         }
       }
     })()
+    if (restoredNames.length) logActivity(db, actorOf(request), { action: 'restore', spaceId: found.id, target: restoredNames[0], count: restoredNames.length }, request.ip)
     return { files: restored.map(fileResponse), folders: folderIds.length }
   })
 
@@ -281,11 +299,13 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
       ({ ids, folderIds } = requireIds(body))
     }
     let deleted = 0
+    const purgedNames: string[] = []
     for (const id of ids) {
       const row = loadFile(found.id, id)
       if (!row.deleted_at) throw new ApiError(409, 'NOT_IN_TRASH', 'Only files in Trash can be permanently deleted.')
       purgeFile(row)
       deleted++
+      purgedNames.push(row.original_name)
     }
     for (const id of folderIds) {
       const folder = loadFolder(found.id, id)
@@ -296,7 +316,9 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
         for (const row of rows) { purgeFile(row); deleted++ }
       }
       db.prepare('DELETE FROM folders WHERE id = ?').run(folder.id) // children cascade
+      purgedNames.push(folder.name)
     }
+    if (purgedNames.length) logActivity(db, actorOf(request), { action: 'purge', spaceId: found.id, target: purgedNames[0], count: purgedNames.length, detail: body.all === true ? 'all' : null }, request.ip)
     return { deleted }
   })
 

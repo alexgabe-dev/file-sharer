@@ -10,6 +10,7 @@ import { ownerConfigured } from '../auth/access'
 import { chunked, FILE_SELECT, fileResponse, FOLDER_SELECT, folderResponse, isAncestorOrSelf, type FileRow, type FolderRow, type SpaceRow } from '../files/model'
 import { sendStoredFile, sendThumbnail, streamZip, zipSegment, type ZipEntry } from '../files/stream'
 import { folderZipEntries } from '../files/drive-routes'
+import { actorOf, logActivity } from '../activity'
 
 type ShareRow = {
   id: string; public_id: string; token: string; space_id: string; file_id: string | null; folder_id: string | null
@@ -115,7 +116,9 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     const id = randomUUID()
     db.prepare('INSERT INTO share_links (id, public_id, token, space_id, file_id, folder_id, password_hash, allow_download, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, randomUUID(), randomBytes(24).toString('base64url'), found.id, fileId, folderId, options.passwordHash ?? null, options.allowDownload ?? 1, options.expiresAt ?? null, new Date().toISOString())
-    return reply.code(201).send({ share: shareResponse(db, db.prepare(`${SHARE_SELECT} WHERE id = ?`).get(id) as ShareRow) })
+    const share = shareResponse(db, db.prepare(`${SHARE_SELECT} WHERE id = ?`).get(id) as ShareRow)
+    logActivity(db, actorOf(request), { action: 'share_create', spaceId: found.id, target: share.targetName }, request.ip)
+    return reply.code(201).send({ share })
   })
 
   const loadOwnedShare = (request: FastifyRequest) => {
@@ -142,6 +145,7 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     requireSharer(request)
     const row = loadOwnedShare(request)
     db.prepare('UPDATE share_links SET revoked_at = ? WHERE id = ?').run(new Date().toISOString(), row.id)
+    logActivity(db, actorOf(request), { action: 'share_revoke', spaceId: row.space_id, target: shareResponse(db, row).targetName }, request.ip)
     return { revoked: true }
   })
 

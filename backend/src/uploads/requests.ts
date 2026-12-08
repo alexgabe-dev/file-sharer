@@ -5,6 +5,7 @@ import { ApiError } from '../errors'
 import type { AccessSession } from '../auth/access'
 import { ownerConfigured } from '../auth/access'
 import { registerUploadEndpoints, type UploadSessionContext } from './sessions'
+import { actorOf, logActivity } from '../activity'
 
 /**
  * File request links: anyone with the link can upload into one folder and
@@ -93,6 +94,7 @@ export function registerRequestRoutes(app: FastifyInstance, ctx: RequestContext)
     const id = randomUUID()
     db.prepare('INSERT INTO upload_requests (id, public_id, token, space_id, folder_id, title, message, password_hash, images_only, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, randomUUID(), newRequestToken(title, (candidate) => Boolean(db.prepare('SELECT 1 FROM upload_requests WHERE token LIKE ?').get(`%-${candidate.slice(candidate.lastIndexOf('-') + 1)}`))), found.id, folderId, title, message, passwordHash, body.imagesOnly === false ? 0 : 1, expiresAt, new Date().toISOString())
+    logActivity(db, actorOf(request), { action: 'request_create', spaceId: found.id, target: title }, request.ip)
     return reply.code(201).send({ request: response(db.prepare(`${SELECT} WHERE id = ?`).get(id) as RequestRow) })
   })
 
@@ -100,8 +102,10 @@ export function registerRequestRoutes(app: FastifyInstance, ctx: RequestContext)
     requireOwner(request)
     const found = requireSpace((request.params as { token: string }).token)
     const { requestId } = request.params as { requestId: string }
+    const row = db.prepare('SELECT title FROM upload_requests WHERE space_id = ? AND public_id = ? AND revoked_at IS NULL').get(found.id, requestId) as { title: string } | undefined
     const changed = db.prepare('UPDATE upload_requests SET revoked_at = ? WHERE space_id = ? AND public_id = ? AND revoked_at IS NULL').run(new Date().toISOString(), found.id, requestId)
     if (changed.changes === 0) throw new ApiError(404, 'REQUEST_NOT_FOUND', 'This file request does not exist.')
+    logActivity(db, actorOf(request), { action: 'request_revoke', spaceId: found.id, target: row?.title ?? null }, request.ip)
     return { revoked: true }
   })
 

@@ -29,6 +29,7 @@ import { sendStoredFile, sendThumbnail } from './files/stream'
 import { registerDriveRoutes } from './files/drive-routes'
 import { registerShareRoutes } from './shares/routes'
 import { registerRequestRoutes } from './uploads/requests'
+import { actorOf, deviceLabel, logActivity } from './activity'
 import { lockSpace, ownerConfigured, spaceAccess, unlockSpace, type AccessSession } from './auth/access'
 
 declare module 'fastify' {
@@ -238,7 +239,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     const password = (request.body as { password?: unknown } | undefined)?.password
     if (typeof password !== 'string' || password.length > 1024) throw new ApiError(400, 'INVALID_REQUEST', 'A password is required.')
     const [owner, legacy] = await Promise.all([ownerVerifier.verify(password), passwordVerifier.verify(password)])
-    if (!owner && !legacy) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
+    if (!owner && !legacy) { logActivity(db, { actor: 'anonymous' }, { action: 'login_failed' }, request.ip); throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.') }
     const scope = owner ? 'owner' : 'legacy'
     // Rotate: a new login always replaces any session this browser already had.
     const previous = request.cookies[settings.sessionCookieName] as string | undefined
@@ -246,7 +247,8 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     const token = newSessionToken()
     const now = new Date().toISOString()
     const expiresAt = new Date(Date.now() + settings.sessionTtlDays * 86400000).toISOString()
-    createSession(db, hashToken(token), expiresAt, now, scope)
+    const sessionId = createSession(db, hashToken(token), expiresAt, now, scope, { userAgent: request.headers['user-agent'], ip: request.ip })
+    logActivity(db, { actor: scope === 'owner' ? 'owner' : 'member', sessionId }, { action: 'login' }, request.ip)
     const csrf = newCsrfToken()
     reply.setCookie(settings.sessionCookieName, token, cookieOptions(request))
     reply.setCookie(CSRF_COOKIE, csrf, { ...cookieOptions(request), httpOnly: false })
@@ -255,7 +257,11 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
 
   app.post('/api/v1/auth/logout', async (request, reply) => {
     const token = request.cookies[settings.sessionCookieName] as string | undefined
-    if (token) revokeSession(db, hashToken(token), new Date().toISOString())
+    if (token) {
+      const row = findSessionByHash(db, hashToken(token))
+      if (row && !row.revoked_at) logActivity(db, { actor: row.scope === 'owner' ? 'owner' : 'member', sessionId: row.id }, { action: 'logout' }, request.ip)
+      revokeSession(db, hashToken(token), new Date().toISOString())
+    }
     const domain = cookieDomainFor(settings.sessionCookieDomain, request.host)
     reply.clearCookie(settings.sessionCookieName, { path: '/', domain })
     reply.clearCookie(CSRF_COOKIE, { path: '/', domain })
@@ -300,7 +306,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     const password = (request.body as { password?: unknown } | undefined)?.password
     if (typeof password !== 'string' || password.length > 1024) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
     const valid = found.password_hash ? await bcrypt.compare(password, found.password_hash) : await passwordVerifier.verify(password)
-    if (!valid) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
+    if (!valid) { logActivity(db, actorOf(request), { action: 'vault_unlock_failed', spaceId: found.id, target: found.name }, request.ip); throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.') }
     unlockSpace(db, session.id, found.id)
     return { unlocked: true }
   })
@@ -336,6 +342,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     db.prepare("INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at, kind, password_hash) VALUES (?, ?, ?, ?, ?, 'vault', ?)").run(id, token, name, now, now, hash)
     // The creator is already in: no need to type the new password again right away.
     if (request.accessSession) unlockSpace(db, request.accessSession.id, id)
+    logActivity(db, actorOf(request), { action: 'vault_create', spaceId: id, target: name }, request.ip)
     return reply.code(201).send({ space: { token, name, kind: 'vault', locked: false, custom: true } })
   })
 
@@ -348,6 +355,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     db.prepare('UPDATE shared_spaces SET name = ?, password_hash = ?, updated_at = ? WHERE id = ?').run(name, hash, new Date().toISOString(), found.id)
     // A new password signs every other session out of this folder.
     if (body.password !== undefined) db.prepare('DELETE FROM session_unlocks WHERE space_id = ? AND session_id != ?').run(found.id, request.accessSession?.id ?? '')
+    logActivity(db, actorOf(request), { action: 'vault_update', spaceId: found.id, target: name, detail: [name !== found.name ? 'rename' : null, body.password !== undefined ? 'password' : null].filter(Boolean).join(',') || null }, request.ip)
     return { space: { token: found.public_token, name, kind: 'vault', locked: false, custom: true } }
   })
 
@@ -357,7 +365,74 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     const used = db.prepare('SELECT (SELECT COUNT(*) FROM files WHERE space_id = ?) + (SELECT COUNT(*) FROM folders WHERE space_id = ?) + (SELECT COUNT(*) FROM upload_sessions WHERE space_id = ?) AS n').get(found.id, found.id, found.id) as { n: number }
     if (used.n > 0) throw new ApiError(409, 'VAULT_NOT_EMPTY', 'Only an empty protected folder can be deleted.')
     db.prepare('DELETE FROM shared_spaces WHERE id = ?').run(found.id)
+    logActivity(db, actorOf(request), { action: 'vault_delete', target: found.name }, request.ip)
     return { deleted: true }
+  })
+
+  // ---- Activity log and signed-in devices (owner) ------------------------------
+
+  const ownerOnly = (request: FastifyRequest) => {
+    if (settings.authDisabled) return
+    if (request.accessSession?.scope !== 'owner') throw new ApiError(403, 'FORBIDDEN', 'Only the owner can see this.')
+  }
+
+  app.get('/api/v1/activity', async (request, reply) => {
+    ownerOnly(request)
+    reply.header('Cache-Control', 'private, no-store')
+    const query = request.query as { before?: string; limit?: string }
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 50))
+    const before = Number(query.before) || Number.MAX_SAFE_INTEGER
+    const rows = db.prepare(`SELECT a.id, a.at, a.started_at, a.actor, a.actor_name, a.session_id, a.space_id, a.action, a.target_name, a.detail, a.count, a.ip, s.user_agent, sp.name AS space_name, sp.kind AS space_kind, sp.public_token AS space_token
+      FROM activity_log a LEFT JOIN access_sessions s ON s.id = a.session_id LEFT JOIN shared_spaces sp ON sp.id = a.space_id
+      WHERE a.id < ? ORDER BY a.id DESC LIMIT ?`).all(before, limit + 1) as Array<{ id: number; at: string; started_at: string; actor: string; actor_name: string | null; session_id: string | null; space_id: string | null; action: string; target_name: string | null; detail: string | null; count: number; ip: string | null; user_agent: string | null; space_name: string | null; space_kind: string | null; space_token: string | null }>
+    const page = rows.slice(0, limit)
+    // A locked protected folder keeps its contents to itself, in the log too.
+    const openSpaces = new Map<string, boolean>()
+    const visible = (row: typeof page[number]) => {
+      if (!row.space_id || ['vault_create', 'vault_update', 'vault_delete', 'vault_unlock_failed'].includes(row.action)) return true
+      if (!openSpaces.has(row.space_id)) {
+        const space = db.prepare(`${SPACE_SELECT} WHERE id = ?`).get(row.space_id) as SpaceRow | undefined
+        openSpaces.set(row.space_id, Boolean(space) && spaceAccess(db, settings, request.accessSession, space as SpaceRow) === 'ok')
+      }
+      return openSpaces.get(row.space_id) as boolean
+    }
+    return {
+      entries: page.map((row) => {
+        const open = visible(row)
+        return {
+          id: row.id, at: row.at, startedAt: row.started_at, actor: row.actor, actorName: row.actor_name, action: row.action,
+          target: open ? row.target_name : null, detail: open ? row.detail : null, count: row.count,
+          space: row.space_id ? { name: row.space_name, kind: row.space_kind, token: open ? row.space_token : null, locked: !open } : null,
+          device: row.user_agent ? deviceLabel(row.user_agent) : null, ip: row.ip,
+          current: Boolean(row.session_id) && row.session_id === request.accessSession?.id,
+        }
+      }),
+      nextBefore: rows.length > limit ? page[page.length - 1].id : null,
+    }
+  })
+
+  app.get('/api/v1/auth/sessions', async (request, reply) => {
+    ownerOnly(request)
+    reply.header('Cache-Control', 'private, no-store')
+    const rows = db.prepare('SELECT id, created_at, last_seen_at, scope, user_agent, ip FROM access_sessions WHERE revoked_at IS NULL AND expires_at > ? ORDER BY last_seen_at DESC').all(new Date().toISOString()) as Array<{ id: string; created_at: string; last_seen_at: string; scope: string; user_agent: string | null; ip: string | null }>
+    return rows.map((row) => ({ id: row.id, createdAt: row.created_at, lastSeenAt: row.last_seen_at, role: row.scope === 'owner' ? 'owner' : 'member', device: row.user_agent ? deviceLabel(row.user_agent) : null, ip: row.ip, current: row.id === request.accessSession?.id }))
+  })
+
+  app.delete('/api/v1/auth/sessions/:sessionId', async (request) => {
+    ownerOnly(request)
+    const { sessionId } = request.params as { sessionId: string }
+    if (sessionId === request.accessSession?.id) throw new ApiError(400, 'INVALID_REQUEST', 'Use sign out for this device.')
+    const result = db.prepare('UPDATE access_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(new Date().toISOString(), sessionId)
+    if (result.changes === 0) throw new ApiError(404, 'SESSION_NOT_FOUND', 'This session no longer exists.')
+    logActivity(db, actorOf(request), { action: 'session_revoked', detail: sessionId }, request.ip)
+    return { revoked: true }
+  })
+
+  app.post('/api/v1/auth/sessions/revoke-others', async (request) => {
+    ownerOnly(request)
+    const result = db.prepare('UPDATE access_sessions SET revoked_at = ? WHERE revoked_at IS NULL AND id != ?').run(new Date().toISOString(), request.accessSession?.id ?? '')
+    if (result.changes > 0) logActivity(db, actorOf(request), { action: 'session_revoked', count: result.changes }, request.ip)
+    return { revoked: result.changes }
   })
 
   app.post('/api/v1/spaces/:token/lock', async (request) => {
@@ -500,6 +575,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
         sourcePath: storage.getTempPath(uploadId),
       })
       finalized = true
+      logActivity(db, actorOf(request), { action: 'upload', spaceId: found.id, target: originalName }, request.ip)
 
       const row = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ?`).get(found.id, publicId) as FileRow
       return reply.code(201).send({ file: fileResponse(row) })

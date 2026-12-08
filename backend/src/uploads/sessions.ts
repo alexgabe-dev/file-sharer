@@ -11,6 +11,7 @@ import { MAX_FILENAME_LENGTH, resolveMimeType } from '../security/upload'
 import { finalizeUploadedFile, quotaUsage } from './finalize'
 import { availableBytes, hasSufficientSpace } from '../ops/disk'
 import type { config } from '../config'
+import { actorOf, logActivity } from '../activity'
 
 export type UploadSessionContext = {
   db: Database.Database
@@ -233,6 +234,9 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
         uploaderName: session.uploader_name,
       })
       if (session.request_id) db.prepare('UPDATE upload_requests SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(new Date().toISOString(), session.request_id)
+      // One log row per person and burst: "Kati uploaded 12 files through »Képek Barnusról«".
+      const viaRequest = session.request_id ? db.prepare('SELECT title FROM upload_requests WHERE id = ?').get(session.request_id) as { title: string } | undefined : undefined
+      logActivity(db, viaRequest ? { actor: 'request', name: session.uploader_name } : actorOf(request), { action: 'upload', spaceId: found.id, target: session.original_name, detail: viaRequest?.title ?? null }, request.ip)
 
       storage.removeSessionDir(session.id)
       return { file: fileResponseFor(publicId) }

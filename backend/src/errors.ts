@@ -1,5 +1,6 @@
 export type ApiErrorCode =
   | 'SPACE_NOT_FOUND'
+  | 'SESSION_NOT_FOUND'
   | 'FILE_NOT_FOUND'
   | 'THUMBNAIL_NOT_FOUND'
   | 'FOLDER_NOT_FOUND'
