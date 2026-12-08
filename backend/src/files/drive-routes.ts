@@ -1,0 +1,321 @@
+import { randomUUID } from 'node:crypto'
+import type { FastifyInstance } from 'fastify'
+import type Database from 'better-sqlite3'
+import { ApiError } from '../errors'
+import type { config } from '../config'
+import type { FileStorage } from '../storage/file-storage'
+import { chunked, cleanName, FILE_SELECT, fileResponse, FOLDER_SELECT, folderResponse, folderSubtreeIds, isAncestorOrSelf, type FileRow, type FolderRow, type SpaceRow } from './model'
+import { streamZip, zipSegment, type ZipEntry } from './stream'
+
+export type DriveContext = {
+  db: Database.Database
+  storage: FileStorage
+  settings: typeof config
+  requireSpace: (token: string) => SpaceRow
+}
+
+type IdsBody = { ids?: unknown; folderIds?: unknown; all?: unknown }
+
+const MAX_BATCH = 1000
+
+function idList(value: unknown): string[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value) || value.length > MAX_BATCH) throw new ApiError(400, 'INVALID_REQUEST', 'A valid list of ids is required.')
+  return [...new Set(value.filter((item): item is string => typeof item === 'string' && item.length > 0 && item.length <= 64))]
+}
+
+function requireIds(body: IdsBody | undefined) {
+  const ids = idList(body?.ids)
+  const folderIds = idList(body?.folderIds)
+  if (ids.length === 0 && folderIds.length === 0) throw new ApiError(400, 'INVALID_REQUEST', 'A valid list of file ids is required.')
+  return { ids, folderIds }
+}
+
+export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
+  const { db, storage, settings, requireSpace } = ctx
+  const spaceOf = (request: { params: unknown }) => requireSpace((request.params as { token: string }).token)
+
+  const fileById = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ?`)
+  const folderById = db.prepare(`${FOLDER_SELECT} WHERE fo.space_id = ? AND fo.public_id = ?`)
+  const folderByInternal = db.prepare(`${FOLDER_SELECT} WHERE fo.id = ?`)
+
+  const loadFile = (spaceId: string, publicId: string) => {
+    const row = fileById.get(spaceId, publicId) as FileRow | undefined
+    if (!row) throw new ApiError(404, 'FILE_NOT_FOUND', 'A file was not found.')
+    return row
+  }
+  const loadFolder = (spaceId: string, publicId: string) => {
+    const row = folderById.get(spaceId, publicId) as FolderRow | undefined
+    if (!row) throw new ApiError(404, 'FOLDER_NOT_FOUND', 'A folder was not found.')
+    return row
+  }
+  /** Resolve an optional target folder (null = root); it must be active. */
+  const targetFolder = (spaceId: string, publicId: unknown): FolderRow | null => {
+    if (publicId === null || publicId === undefined || publicId === '' || publicId === 'root') return null
+    if (typeof publicId !== 'string') throw new ApiError(400, 'INVALID_FOLDER', 'The target folder is invalid.')
+    const row = folderById.get(spaceId, publicId) as FolderRow | undefined
+    if (!row || row.deleted_at) throw new ApiError(400, 'INVALID_FOLDER', 'The target folder does not exist in this space.')
+    return row
+  }
+
+  const siblingTaken = (spaceId: string, parentId: string | null, name: string, exceptId?: string) => Boolean(
+    db.prepare('SELECT 1 FROM folders WHERE space_id = ? AND parent_id IS ? AND name = ? AND deleted_at IS NULL AND id != ? LIMIT 1').get(spaceId, parentId, name, exceptId ?? ''),
+  )
+  const availableFolderName = (spaceId: string, parentId: string | null, name: string, exceptId?: string) => {
+    let candidate = name
+    for (let counter = 2; siblingTaken(spaceId, parentId, candidate, exceptId); counter += 1) candidate = `${name} (${counter})`
+    return candidate
+  }
+
+  // ---- Reads ---------------------------------------------------------------
+
+  app.get('/api/v1/spaces/:token/folders', async (request) => {
+    const found = spaceOf(request)
+    const rows = db.prepare(`${FOLDER_SELECT} WHERE fo.space_id = ? AND fo.deleted_at IS NULL ORDER BY fo.name COLLATE NOCASE`).all(found.id) as FolderRow[]
+    return rows.map(folderResponse)
+  })
+
+  // Files whose own folder is also in Trash come back with that folder, so only
+  // "top-level" trashed items are listed.
+  app.get('/api/v1/spaces/:token/trash', async (request) => {
+    const found = spaceOf(request)
+    const rows = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.deleted_at IS NOT NULL AND (fol.id IS NULL OR fol.deleted_at IS NULL) ORDER BY f.deleted_at DESC`).all(found.id) as FileRow[]
+    return rows.map(fileResponse)
+  })
+
+  app.get('/api/v1/spaces/:token/trash/folders', async (request) => {
+    const found = spaceOf(request)
+    const rows = db.prepare(`${FOLDER_SELECT} WHERE fo.space_id = ? AND fo.deleted_at IS NOT NULL AND (p.id IS NULL OR p.deleted_at IS NULL) ORDER BY fo.deleted_at DESC`).all(found.id) as FolderRow[]
+    return rows.map(folderResponse)
+  })
+
+  app.get('/api/v1/spaces/:token/usage', async (request) => {
+    const found = spaceOf(request)
+    const active = db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes, COUNT(*) AS count FROM files WHERE space_id = ? AND deleted_at IS NULL').get(found.id) as { bytes: number; count: number }
+    const trash = db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes, COUNT(*) AS count FROM files WHERE space_id = ? AND deleted_at IS NOT NULL').get(found.id) as { bytes: number; count: number }
+    return { usedBytes: active.bytes, fileCount: active.count, trashBytes: trash.bytes, trashCount: trash.count, quotaBytes: settings.maxSpaceStorageBytes, maxFiles: settings.maxFilesPerSpace, maxUploadBytes: settings.maxUploadBytes }
+  })
+
+  // ---- Folders ---------------------------------------------------------------
+
+  app.post('/api/v1/spaces/:token/folders', async (request, reply) => {
+    const found = spaceOf(request)
+    const body = (request.body ?? {}) as { name?: unknown; parentId?: unknown }
+    if (typeof body.name === 'string' && body.name.trim().length > 255) throw new ApiError(400, 'INVALID_FOLDER', 'Folder name is too long.')
+    const name = cleanName(body.name)
+    if (!name) throw new ApiError(400, 'INVALID_FOLDER', 'Folder name is required.')
+    const parent = targetFolder(found.id, body.parentId)
+    if (siblingTaken(found.id, parent?.id ?? null, name)) throw new ApiError(409, 'FOLDER_EXISTS', 'A folder with this name already exists.')
+    const id = randomUUID()
+    const now = new Date().toISOString()
+    db.prepare('INSERT INTO folders (id, public_id, space_id, parent_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, randomUUID(), found.id, parent?.id ?? null, name, now, now)
+    return reply.code(201).send({ folder: folderResponse(folderByInternal.get(id) as FolderRow) })
+  })
+
+  app.patch('/api/v1/spaces/:token/folders/:folderId', async (request) => {
+    const found = spaceOf(request)
+    const folder = loadFolder(found.id, (request.params as { folderId: string }).folderId)
+    if (folder.deleted_at) throw new ApiError(409, 'INVALID_FOLDER', 'Restore this folder before changing it.')
+    const body = (request.body ?? {}) as { name?: unknown; parentId?: unknown; starred?: unknown }
+    const now = new Date().toISOString()
+    db.transaction(() => {
+      let parentId = folder.parent_id
+      if ('parentId' in body) {
+        const parent = targetFolder(found.id, body.parentId)
+        if (parent && isAncestorOrSelf(db, folder.id, parent.id)) throw new ApiError(400, 'INVALID_MOVE', 'A folder cannot be moved into itself.')
+        parentId = parent?.id ?? null
+      }
+      let name = folder.name
+      if (body.name !== undefined) {
+        const cleaned = cleanName(body.name)
+        if (!cleaned) throw new ApiError(400, 'INVALID_FOLDER', 'Folder name is invalid.')
+        name = cleaned
+      }
+      if ((name !== folder.name || parentId !== folder.parent_id) && siblingTaken(found.id, parentId, name, folder.id)) throw new ApiError(409, 'FOLDER_EXISTS', 'A folder with this name already exists.')
+      const starred = typeof body.starred === 'boolean' ? Number(body.starred) : folder.starred
+      db.prepare('UPDATE folders SET name = ?, parent_id = ?, starred = ?, updated_at = ? WHERE id = ?').run(name, parentId, starred, now, folder.id)
+    })()
+    return { folder: folderResponse(folderByInternal.get(folder.id) as FolderRow) }
+  })
+
+  // ---- Files -----------------------------------------------------------------
+
+  app.patch('/api/v1/spaces/:token/files/:publicFileId', async (request) => {
+    const found = spaceOf(request)
+    const file = loadFile(found.id, (request.params as { publicFileId: string }).publicFileId)
+    if (file.deleted_at) throw new ApiError(409, 'INVALID_REQUEST', 'Restore this file before changing it.')
+    const body = (request.body ?? {}) as { name?: unknown; folderId?: unknown; starred?: unknown }
+    let name = file.original_name
+    if (body.name !== undefined) {
+      const cleaned = cleanName(body.name)
+      if (!cleaned) throw new ApiError(400, 'INVALID_FILENAME', 'The filename is missing or invalid.')
+      name = cleaned
+    }
+    const folderId = 'folderId' in body ? (targetFolder(found.id, body.folderId)?.id ?? null) : file.folder_id
+    const starred = typeof body.starred === 'boolean' ? Number(body.starred) : file.starred
+    db.prepare('UPDATE files SET original_name = ?, folder_id = ?, starred = ?, updated_at = ? WHERE id = ?').run(name, folderId, starred, new Date().toISOString(), file.id)
+    return { file: fileResponse(fileById.get(found.id, file.public_id) as FileRow) }
+  })
+
+  app.post('/api/v1/spaces/:token/move', async (request) => {
+    const found = spaceOf(request)
+    const body = (request.body ?? {}) as IdsBody & { targetFolderId?: unknown }
+    const { ids, folderIds } = requireIds(body)
+    const target = targetFolder(found.id, body.targetFolderId)
+    const now = new Date().toISOString()
+    db.transaction(() => {
+      for (const id of ids) {
+        const file = loadFile(found.id, id)
+        if (file.deleted_at) continue
+        db.prepare('UPDATE files SET folder_id = ?, updated_at = ? WHERE id = ?').run(target?.id ?? null, now, file.id)
+      }
+      for (const id of folderIds) {
+        const folder = loadFolder(found.id, id)
+        if (folder.deleted_at) continue
+        if (target && isAncestorOrSelf(db, folder.id, target.id)) throw new ApiError(400, 'INVALID_MOVE', 'A folder cannot be moved into itself.')
+        const name = availableFolderName(found.id, target?.id ?? null, folder.name, folder.id)
+        db.prepare('UPDATE folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?').run(target?.id ?? null, name, now, folder.id)
+      }
+    })()
+    return { moved: ids.length + folderIds.length }
+  })
+
+  // ---- Trash lifecycle ---------------------------------------------------------
+
+  app.post('/api/v1/spaces/:token/trash', async (request) => {
+    const found = spaceOf(request)
+    const { ids, folderIds } = requireIds(request.body as IdsBody | undefined)
+    const now = new Date().toISOString()
+    const moved: FileRow[] = []
+    db.transaction(() => {
+      for (const id of ids) {
+        const row = loadFile(found.id, id)
+        if (row.deleted_at) continue
+        db.prepare('UPDATE files SET deleted_at = ? WHERE id = ?').run(now, row.id)
+        moved.push({ ...row, deleted_at: now })
+      }
+      // A trashed folder takes its whole subtree with it, stamped with the same
+      // time so a restore brings back exactly what was removed together.
+      for (const id of folderIds) {
+        const folder = loadFolder(found.id, id)
+        if (folder.deleted_at) continue
+        for (const part of chunked(folderSubtreeIds(db, folder.id))) {
+          const marks = part.map(() => '?').join(',')
+          db.prepare(`UPDATE folders SET deleted_at = ? WHERE deleted_at IS NULL AND id IN (${marks})`).run(now, ...part)
+          db.prepare(`UPDATE files SET deleted_at = ? WHERE deleted_at IS NULL AND folder_id IN (${marks})`).run(now, ...part)
+        }
+      }
+    })()
+    return { files: moved.map(fileResponse), folders: folderIds.length }
+  })
+
+  app.post('/api/v1/spaces/:token/restore', async (request) => {
+    const found = spaceOf(request)
+    const { ids, folderIds } = requireIds(request.body as IdsBody | undefined)
+    const now = new Date().toISOString()
+    const restored: FileRow[] = []
+    db.transaction(() => {
+      for (const id of ids) {
+        const row = loadFile(found.id, id)
+        if (!row.deleted_at) continue
+        // If the file's folder is still in Trash, restore the file to the root.
+        const parentDeleted = row.folder_id ? Boolean(db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NOT NULL').get(row.folder_id)) : false
+        db.prepare('UPDATE files SET deleted_at = NULL, folder_id = ?, updated_at = ? WHERE id = ?').run(parentDeleted ? null : row.folder_id, now, row.id)
+        restored.push({ ...row, deleted_at: null })
+      }
+      for (const id of folderIds) {
+        const folder = loadFolder(found.id, id)
+        if (!folder.deleted_at) continue
+        const stamp = folder.deleted_at
+        const parentDeleted = folder.parent_id ? Boolean(db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NOT NULL').get(folder.parent_id)) : false
+        const parentId = parentDeleted ? null : folder.parent_id
+        const name = availableFolderName(found.id, parentId, folder.name, folder.id)
+        db.prepare('UPDATE folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?').run(parentId, name, now, folder.id)
+        for (const part of chunked(folderSubtreeIds(db, folder.id))) {
+          const marks = part.map(() => '?').join(',')
+          db.prepare(`UPDATE folders SET deleted_at = NULL WHERE deleted_at = ? AND id IN (${marks})`).run(stamp, ...part)
+          db.prepare(`UPDATE files SET deleted_at = NULL WHERE deleted_at = ? AND folder_id IN (${marks})`).run(stamp, ...part)
+        }
+      }
+    })()
+    return { files: restored.map(fileResponse), folders: folderIds.length }
+  })
+
+  const purgeFile = (row: { id: string; storage_key: string; thumbnail_storage_key: string | null }) => {
+    try {
+      if (row.thumbnail_storage_key) storage.remove(row.thumbnail_storage_key)
+      storage.remove(row.storage_key)
+    } catch {
+      throw new ApiError(500, 'STORAGE_ERROR', 'The file could not be fully removed. Please try again.')
+    }
+    db.prepare('DELETE FROM files WHERE id = ?').run(row.id)
+  }
+
+  app.delete('/api/v1/spaces/:token/trash', async (request) => {
+    const found = spaceOf(request)
+    const body = (request.body ?? {}) as IdsBody
+    let ids: string[]
+    let folderIds: string[]
+    if (body.all === true) {
+      ids = (db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.deleted_at IS NOT NULL AND (fol.id IS NULL OR fol.deleted_at IS NULL)`).all(found.id) as FileRow[]).map((row) => row.public_id)
+      folderIds = (db.prepare(`${FOLDER_SELECT} WHERE fo.space_id = ? AND fo.deleted_at IS NOT NULL AND (p.id IS NULL OR p.deleted_at IS NULL)`).all(found.id) as FolderRow[]).map((row) => row.public_id)
+    } else {
+      ({ ids, folderIds } = requireIds(body))
+    }
+    let deleted = 0
+    for (const id of ids) {
+      const row = loadFile(found.id, id)
+      if (!row.deleted_at) throw new ApiError(409, 'NOT_IN_TRASH', 'Only files in Trash can be permanently deleted.')
+      purgeFile(row)
+      deleted++
+    }
+    for (const id of folderIds) {
+      const folder = loadFolder(found.id, id)
+      if (!folder.deleted_at) throw new ApiError(409, 'NOT_IN_TRASH', 'Only folders in Trash can be permanently deleted.')
+      const subtree = folderSubtreeIds(db, folder.id)
+      for (const part of chunked(subtree)) {
+        const rows = db.prepare(`SELECT id, storage_key, thumbnail_storage_key FROM files WHERE folder_id IN (${part.map(() => '?').join(',')})`).all(...part) as Array<{ id: string; storage_key: string; thumbnail_storage_key: string | null }>
+        for (const row of rows) { purgeFile(row); deleted++ }
+      }
+      db.prepare('DELETE FROM folders WHERE id = ?').run(folder.id) // children cascade
+    }
+    return { deleted }
+  })
+
+  // ---- Bulk download (files + whole folders, with their paths) ---------------
+
+  app.get('/api/v1/spaces/:token/download', async (request, reply) => {
+    const found = spaceOf(request)
+    const query = request.query as { ids?: string; folderIds?: string }
+    const split = (raw?: string) => [...new Set((raw ?? '').split(',').map((id) => id.trim()).filter(Boolean))]
+    const ids = split(query.ids)
+    const folderIds = split(query.folderIds)
+    if ((ids.length === 0 && folderIds.length === 0) || ids.length + folderIds.length > 500) throw new ApiError(400, 'INVALID_REQUEST', 'A valid list of file ids is required.')
+
+    const entries: ZipEntry[] = []
+    for (const part of chunked(ids)) {
+      const rows = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id IN (${part.map(() => '?').join(',')}) AND f.deleted_at IS NULL`).all(found.id, ...part) as FileRow[]
+      const byId = new Map(rows.map((row) => [row.public_id, row]))
+      for (const id of part) { const row = byId.get(id); if (row) entries.push({ path: zipSegment(row.original_name), storageKey: row.storage_key, mimeType: row.mime_type }) }
+    }
+    for (const id of folderIds) {
+      const folder = folderById.get(found.id, id) as FolderRow | undefined
+      if (!folder || folder.deleted_at) continue
+      entries.push(...folderZipEntries(db, folder.id, zipSegment(folder.name)))
+    }
+    const name = folderIds.length === 1 && ids.length === 0 ? `${zipSegment((folderById.get(found.id, folderIds[0]) as FolderRow | undefined)?.name ?? 'files')}.zip` : 'files.zip'
+    return streamZip(request, reply, storage, entries, name)
+  })
+}
+
+/** All active files below a folder, with relative paths under `prefix`. */
+export function folderZipEntries(db: Database.Database, folderId: string, prefix: string): ZipEntry[] {
+  const folders = db.prepare('WITH RECURSIVE tree(id, path) AS (SELECT id, ? FROM folders WHERE id = ? AND deleted_at IS NULL UNION ALL SELECT f.id, tree.path || \'/\' || f.name FROM folders f JOIN tree ON f.parent_id = tree.id WHERE f.deleted_at IS NULL) SELECT id, path FROM tree').all(prefix, folderId) as Array<{ id: string; path: string }>
+  const entries: ZipEntry[] = []
+  for (const part of chunked(folders)) {
+    const pathById = new Map(part.map((folder) => [folder.id, folder.path.split('/').map(zipSegment).join('/')]))
+    const rows = db.prepare(`SELECT folder_id, original_name, storage_key, mime_type FROM files WHERE deleted_at IS NULL AND folder_id IN (${part.map(() => '?').join(',')}) ORDER BY original_name`).all(...part.map((folder) => folder.id)) as Array<{ folder_id: string; original_name: string; storage_key: string; mime_type: string }>
+    for (const row of rows) entries.push({ path: `${pathById.get(row.folder_id)}/${zipSegment(row.original_name)}`, storageKey: row.storage_key, mimeType: row.mime_type })
+  }
+  return entries
+}
