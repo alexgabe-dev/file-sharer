@@ -9,11 +9,11 @@ import { compareNames, formatExpiry } from '@/lib/drive/format'
 import { createShare, listShares, revokeShare, shareUrl, updateShare, type ShareLink } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 
-function Modal({ open, onOpenChange, title, description, children, wide = false, initialFocus }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: ReactNode; children: ReactNode; wide?: boolean; initialFocus?: React.RefObject<HTMLElement | null> }) {
+export function Modal({ open, onOpenChange, title, description, children, wide = false, initialFocus }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: ReactNode; children: ReactNode; wide?: boolean | 'xl'; initialFocus?: React.RefObject<HTMLElement | null> }) {
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
       <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[3px] transition-opacity data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
-      <Dialog.Popup initialFocus={initialFocus} className={`confirm-pop fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[12px] border border-border bg-popover p-6 text-card-foreground shadow-[0_30px_80px_-20px_#000] outline-none ${wide ? 'max-w-lg' : 'max-w-sm'}`}>
+      <Dialog.Popup initialFocus={initialFocus} className={`confirm-pop fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[12px] border border-border bg-popover p-6 text-card-foreground shadow-[0_30px_80px_-20px_#000] outline-none focus-visible:outline-none ${wide === 'xl' ? 'max-w-2xl' : wide ? 'max-w-lg' : 'max-w-sm'}`}>
         <Dialog.Title className="vz-title text-[1.65rem]">{title}</Dialog.Title>
         {description && <Dialog.Description className="mt-1.5 text-sm leading-6 text-muted-foreground">{description}</Dialog.Description>}
         {children}
@@ -187,5 +187,23 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
       </li>)}</ul>}
     </div>
     <div className="mt-6 flex justify-end"><Dialog.Close className={secondaryButton}>Kész</Dialog.Close></div>
+  </Modal>
+}
+
+export type ShortcutGroup = { title: string; items: Array<[keys: string[], label: string]> }
+
+export function ShortcutsDialog({ open, onOpenChange, groups }: { open: boolean; onOpenChange: (open: boolean) => void; groups: ShortcutGroup[] }) {
+  return <Modal open={open} onOpenChange={onOpenChange} title="Billentyűparancsok" wide="xl">
+    <div className="mt-5 grid gap-x-8 gap-y-6 sm:grid-cols-2">
+      {groups.map((group) => <section key={group.title}>
+        <h3 className="vz-eyebrow mb-2">{group.title}</h3>
+        <dl className="space-y-1.5">
+          {group.items.map(([keys, label]) => <div key={label} className="flex items-center justify-between gap-4 whitespace-nowrap text-sm">
+            <dt className="text-[#c9ced1]">{label}</dt>
+            <dd className="flex shrink-0 gap-1">{keys.map((key) => <kbd key={key} className="min-w-6 rounded-[4px] border border-[#ffffff1f] bg-[#ffffff08] px-1.5 py-0.5 text-center font-mono text-[0.6875rem] text-[#e5e8ea] shadow-[inset_0_-1px_0_#ffffff14]">{key}</kbd>)}</dd>
+          </div>)}
+        </dl>
+      </section>)}
+    </div>
   </Modal>
 }
