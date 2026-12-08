@@ -8,7 +8,7 @@ import { buildServer } from '../src/server'
 import { openDatabase } from '../src/db/database'
 import { migrate } from '../src/db/migrate'
 import { logActivity } from '../src/activity'
-import { runDigest } from '../src/notify'
+import { resendSender, runDigest } from '../src/notify'
 
 const ORIGIN = 'https://frontend.example'
 const DRIVE = 'drive-token-0123456789'
@@ -130,4 +130,17 @@ test('upload digest: one quiet burst per person, no file names, sent once', asyn
   assert.equal(await runDigest(db, send, { now: Date.now() + 12 * 60_000, quietMs: 10 * 60_000, appUrl: '' }), 1)
   assert.equal(sent[1].subject, 'Valaki 1 fájlt töltött fel')
   db.close()
+})
+
+test('resend sender: posts one mail with an idempotency key, fails loudly otherwise', async () => {
+  const calls: Array<{ url: string; init: RequestInit }> = []
+  const ok = (async (url: string, init: RequestInit) => { calls.push({ url, init }); return Response.json({ id: 'mail-1' }) }) as unknown as typeof fetch
+  await resendSender('re_test', 'vizitor tárhely <info@vizitor.hu>', 'owner@example.com', ok)({ subject: 'S', text: 'T', html: '<p>H</p>' }, 'key-1')
+  assert.equal(calls[0].url, 'https://api.resend.com/emails')
+  const headers = calls[0].init.headers as Record<string, string>
+  assert.equal(headers.Authorization, 'Bearer re_test')
+  assert.equal(headers['Idempotency-Key'], 'key-1')
+  assert.deepEqual(JSON.parse(calls[0].init.body as string).to, ['owner@example.com'])
+  const failing = (async () => new Response('nope', { status: 422 })) as unknown as typeof fetch
+  await assert.rejects(resendSender('re_test', 'a <a@b.c>', 'x@y.z', failing)({ subject: 'S', text: 'T', html: 'H' }, 'k'), /HTTP 422/)
 })

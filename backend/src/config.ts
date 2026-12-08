@@ -48,11 +48,10 @@ export const config = {
   authDisabled: false,
 
   // E-mail digest of uploads by others (file request links, shared password).
-  // Off unless SMTP_URL and NOTIFY_EMAIL_TO are set. SMTP_URL example:
-  // smtps://user:password@smtp.example.com:465
-  smtpUrl: process.env.SMTP_URL ?? '',
+  // Sent through Resend, like vizitor.hu. Off unless RESEND_API_KEY and NOTIFY_EMAIL_TO are set.
+  resendApiKey: process.env.RESEND_API_KEY ?? '',
+  resendFromEmail: process.env.RESEND_FROM_EMAIL ?? 'vizitor tárhely <info@vizitor.hu>',
   notifyEmailTo: process.env.NOTIFY_EMAIL_TO ?? '',
-  notifyEmailFrom: process.env.NOTIFY_EMAIL_FROM ?? '',
   // Wait this long after the last upload of a burst before e-mailing it.
   notifyQuietMs: Math.max(10 * 60 * 1000, numberFrom('NOTIFY_QUIET_MS', 10 * 60 * 1000)),
   // Link in the e-mail; defaults to the first FRONTEND_ORIGIN.
