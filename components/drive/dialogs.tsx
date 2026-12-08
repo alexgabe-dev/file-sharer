@@ -47,7 +47,8 @@ export function NameDialog({ open, onOpenChange, title, label, initial = '', sub
     const trimmed = name.trim()
     if (!trimmed || busy) return
     setBusy(true)
-    try { await onSubmit(trimmed); onOpenChange(false) } finally { setBusy(false) }
+    // A failed submit keeps the dialog open; the caller already showed the error.
+    try { await onSubmit(trimmed); onOpenChange(false) } catch { /* shown by caller */ } finally { setBusy(false) }
   }
   return <Modal open={open} onOpenChange={onOpenChange} title={title} initialFocus={inputRef}>
     <form onSubmit={submit}>
@@ -63,12 +64,12 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
   useEffect(() => { if (open) setBusy(false) }, [open])
   return <Modal open={open} onOpenChange={onOpenChange} title={title} description={description}>
     {destructive && <div className="absolute right-6 top-6 flex size-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive"><AlertTriangle className="size-4.5" /></div>}
-    <div className="mt-6 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close><button disabled={busy} onClick={async () => { setBusy(true); try { await onConfirm(); onOpenChange(false) } finally { setBusy(false) } }} className={`${buttonBase} ${destructive ? 'bg-[#e5484d] text-white hover:bg-[#f2555a]' : 'vz-btn-orange'}`}>{busy && <Loader2 className="size-4 animate-spin" />}{confirmLabel}</button></div>
+    <div className="mt-6 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close><button disabled={busy} onClick={async () => { setBusy(true); try { await onConfirm(); onOpenChange(false) } catch { /* shown by caller */ } finally { setBusy(false) } }} className={`${buttonBase} ${destructive ? 'bg-[#e5484d] text-white hover:bg-[#f2555a]' : 'vz-btn-orange'}`}>{busy && <Loader2 className="size-4 animate-spin" />}{confirmLabel}</button></div>
   </Modal>
 }
 
 /** Folder picker: browse the tree and move into the current location. */
-export function MoveDialog({ open, onOpenChange, folders, movingFolderIds, startFolderId, count, onMove }: { open: boolean; onOpenChange: (open: boolean) => void; folders: Folder[]; movingFolderIds: string[]; startFolderId: string | null; count: number; onMove: (targetId: string | null) => Promise<void> }) {
+export function MoveDialog({ open, onOpenChange, folders, movingFolderIds, sourceFolderIds, startFolderId, count, rootLabel = 'Saját meghajtó', onMove }: { open: boolean; onOpenChange: (open: boolean) => void; folders: Folder[]; movingFolderIds: string[]; sourceFolderIds: Array<string | null>; startFolderId: string | null; count: number; rootLabel?: string; onMove: (targetId: string | null) => Promise<void> }) {
   const [location, setLocation] = useState<string | null>(startFolderId)
   const [busy, setBusy] = useState(false)
   useEffect(() => { if (open) { setLocation(startFolderId); setBusy(false) } }, [open, startFolderId])
@@ -81,17 +82,19 @@ export function MoveDialog({ open, onOpenChange, folders, movingFolderIds, start
     return out
   }, [folders, movingFolderIds])
   const children = useMemo(() => folders.filter((folder) => (folder.parentId ?? null) === location && !blocked.has(folder.id)).sort((a, b) => compareNames(a.name, b.name)), [folders, location, blocked])
+  // Everything selected already lives here: moving would change nothing.
+  const alreadyHere = sourceFolderIds.length > 0 && sourceFolderIds.every((id) => id === location)
   const trail: Folder[] = []
   for (let cursor = location ? byId.get(location) : undefined; cursor; cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined) trail.unshift(cursor)
   return <Modal open={open} onOpenChange={onOpenChange} title={`${count} elem áthelyezése`} wide>
     <nav aria-label="Hely" className="vz-path mt-4 flex flex-wrap items-center gap-1 px-2 py-1.5">
-      <button onClick={() => setLocation(null)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-medium hover:bg-secondary"><HardDrive className="size-4" /> Saját meghajtó</button>
+      <button onClick={() => setLocation(null)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-medium hover:bg-secondary"><HardDrive className="size-4" /> {rootLabel}</button>
       {trail.map((folder) => <span key={folder.id} className="inline-flex items-center gap-1"><ChevronRight className="size-3.5 text-muted-foreground" /><button onClick={() => setLocation(folder.id)} className="rounded-lg px-2 py-1 font-medium hover:bg-secondary">{folder.name}</button></span>)}
     </nav>
     <ul className="mt-3 h-64 overflow-y-auto rounded-[10px] border border-border bg-[#111419] p-1">
       {children.length === 0 ? <li className="flex h-full items-center justify-center text-sm text-muted-foreground">Nincsenek almappák</li> : children.map((folder) => <li key={folder.id}><button onClick={() => setLocation(folder.id)} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-[#ff5c3512]"><FolderGlyph className="h-5 w-[25px]" /><span className="min-w-0 flex-1 truncate">{folder.name}</span><ChevronRight className="size-4 text-muted-foreground" /></button></li>)}
     </ul>
-    <div className="mt-5 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close><button disabled={busy} onClick={async () => { setBusy(true); try { await onMove(location); onOpenChange(false) } finally { setBusy(false) } }} className={primaryButton}>{busy && <Loader2 className="size-4 animate-spin" />}Áthelyezés ide</button></div>
+    <div className="mt-5 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close>{alreadyHere && <span className="mr-auto self-center text-sm text-muted-foreground">Már ebben a mappában van.</span>}<button disabled={busy || alreadyHere} onClick={async () => { setBusy(true); try { await onMove(location); onOpenChange(false) } catch { /* shown by caller */ } finally { setBusy(false) } }} className={primaryButton}>{busy && <Loader2 className="size-4 animate-spin" />}Áthelyezés ide</button></div>
   </Modal>
 }
 

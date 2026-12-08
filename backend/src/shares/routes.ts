@@ -226,7 +226,9 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     const share = openShare(request)
     const row = fileInShare(share, (request.params as { fileId: string }).fileId)
     const download = (request.query as { download?: string }).download === '1'
-    if (download && !share.allow_download) throw new ApiError(403, 'DOWNLOAD_DISABLED', 'Downloads are disabled for this link.')
+    // With downloads disabled the original is never served: images are shown through their
+    // thumbnail, other files not at all. Video can only be streamed inline (no attachment).
+    if (!share.allow_download && (download || !row.mime_type.startsWith('video/'))) throw new ApiError(403, 'DOWNLOAD_DISABLED', 'Downloads are disabled for this link.')
     return sendStoredFile(request, reply, storage, row, { download, cacheControl: 'private, max-age=600' })
   })
 

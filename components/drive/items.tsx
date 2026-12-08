@@ -20,17 +20,17 @@ const Thumb = memo(function Thumb({ file }: { file: SharedFile }) {
 })
 
 function SelectBox({ selected }: { selected: boolean }) {
-  return <span data-action="toggle" aria-hidden className={`flex size-5 items-center justify-center rounded-md border transition ${selected ? 'border-accent bg-accent text-[#1c1612]' : 'border-muted-foreground/40 bg-card/90 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100'}`}>{selected && <Check className="size-3.5" strokeWidth={3} />}</span>
+  return <span data-action="toggle" aria-hidden title={selected ? 'Kijelölés megszüntetése' : 'Kijelölés'} className={`flex size-5 items-center justify-center rounded-md border transition ${selected ? 'border-accent bg-accent text-[#1c1612]' : 'border-muted-foreground/40 bg-card/90 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100'}`}>{selected && <Check className="size-3.5" strokeWidth={3} />}</span>
 }
 
 function MenuButton({ name }: { name: string }) {
-  return <button type="button" data-action="menu" aria-label={`${name} – műveletek`} className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"><MoreVertical className="size-4" /></button>
+  return <button type="button" data-action="menu" aria-label={`${name} – műveletek`} title="Műveletek" className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[selected=true]:opacity-100 [@media(hover:none)]:opacity-100"><MoreVertical className="size-4" /></button>
 }
 
 type ItemProps = { selected: boolean; dropTarget?: boolean; draggable: boolean; location?: string }
 
 export const FolderCard = memo(function FolderCard({ folder, selected, dropTarget, draggable, location }: ItemProps & { folder: Folder }) {
-  return <div role="row" aria-selected={selected} tabIndex={-1} data-key={folderKey(folder.id)} data-selected={selected} data-drop={dropTarget} draggable={draggable} className="drive-item group flex h-[58px] min-w-0 cursor-default select-none items-center gap-3 rounded-[10px] border border-border bg-card pl-3 pr-1 transition">
+  return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={folderKey(folder.id)} data-selected={selected} data-drop={dropTarget} draggable={draggable} className="drive-item group flex h-[58px] min-w-0 cursor-default select-none items-center gap-3 rounded-[10px] border border-border bg-card pl-3 pr-1 transition">
     <SelectBox selected={selected} />
     <FolderGlyph />
     <div className="min-w-0 flex-1"><p className="truncate font-mono text-sm font-medium text-[#eef1f2]">{folder.name}</p>{location && <p className="truncate text-xs text-muted-foreground">{location}</p>}</div>
@@ -40,7 +40,7 @@ export const FolderCard = memo(function FolderCard({ folder, selected, dropTarge
 })
 
 export const FileCard = memo(function FileCard({ file, selected, draggable, location }: ItemProps & { file: SharedFile }) {
-  return <div role="row" aria-selected={selected} tabIndex={-1} data-key={fileKey(file.id)} data-selected={selected} draggable={draggable} className="drive-item drive-card group flex min-w-0 cursor-default select-none flex-col rounded-[10px] border border-border bg-card p-1.5 transition">
+  return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={fileKey(file.id)} data-selected={selected} draggable={draggable} className="drive-item drive-card group flex min-w-0 cursor-default select-none flex-col rounded-[10px] border border-border bg-card p-1.5 transition">
     <div className="flex h-9 items-center gap-2 pl-1.5">
       <FileGlyph name={file.name} mimeType={file.mimeType} size="sm" />
       <p className="min-w-0 flex-1 truncate font-mono text-[0.8125rem] font-medium text-[#eef1f2]" title={file.name}>{file.name}</p>
@@ -62,7 +62,7 @@ export const ListRow = memo(function ListRow({ item, selected, dropTarget, dragg
   const key = isFolder ? folderKey(item.folder.id) : fileKey(item.file.id)
   const starred = isFolder ? item.folder.starred : item.file.starred
   const modified = isFolder ? item.folder.updatedAt : (item.file.updatedAt ?? item.file.uploadedAt)
-  return <div role="row" aria-selected={selected} tabIndex={-1} data-key={key} data-selected={selected} data-drop={dropTarget} draggable={draggable} className="drive-item drive-row group grid h-[60px] cursor-default select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-transparent px-3 transition md:grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto] md:gap-4">
+  return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={key} data-selected={selected} data-drop={dropTarget} draggable={draggable} className="drive-item drive-row group grid h-[60px] cursor-default select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-transparent px-3 transition md:grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto] md:gap-4">
     <SelectBox selected={selected} />
     <div className="flex min-w-0 items-center gap-3">
       {isFolder ? <span className="flex w-[34px] shrink-0 justify-center"><FolderGlyph className="h-[27px] w-[34px]" /></span> : item.file.thumbnailUrl && item.file.kind !== 'document' ? <span className="flex h-[34px] w-[34px] shrink-0 overflow-hidden rounded-[5px] bg-secondary"><img src={item.file.thumbnailUrl} alt="" loading="lazy" decoding="async" draggable={false} className="size-full object-cover" /></span> : <FileGlyph name={name} mimeType={item.file.mimeType} />}
