@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, LogOut, Pause, Play, Plus, RotateCcw, Settings2, Star, Trash2, Unlock, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, LogOut, Pause, Play, Plus, RotateCcw, Settings2, Square, Star, Trash2, Unlock, X } from 'lucide-react'
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
@@ -73,7 +73,7 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
 
 // ---- Upload panel (bottom-right, collapsible) ----------------------------------
 
-export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPauseAll, onResumeAll, onReselect, onClearFinished }: { items: UploadItem[]; onCancel: (id: string) => void; onRetry: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void; onPauseAll: () => void; onResumeAll: () => void; onReselect: (id: string) => void; onClearFinished: () => void }) {
+export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPauseAll, onResumeAll, onCancelAll, onReselect, onClearFinished }: { items: UploadItem[]; onCancelAll: () => void; onCancel: (id: string) => void; onRetry: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void; onPauseAll: () => void; onResumeAll: () => void; onReselect: (id: string) => void; onClearFinished: () => void }) {
   const [collapsed, setCollapsed] = useState(false)
   const rate = useUploadRate(items)
   if (items.length === 0) return null
@@ -89,19 +89,20 @@ export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPau
   const eta = rate > 0 && active > 0 ? remaining / rate : 0
   const status = (item: UploadItem) => ({ queued: 'Várakozik', preparing: 'Előkészítés', uploading: `${item.progress}%`, paused: 'Szüneteltetve', finalizing: 'Véglegesítés', processing: 'Feldolgozás', complete: 'Kész', failed: 'Sikertelen', cancelled: 'Megszakítva', reselect: 'Válaszd ki újra' }[item.status])
   const iconButton = 'flex size-7 items-center justify-center rounded-[4px] text-[#92969b] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]'
-  return <section aria-label="Feltöltések" className="vz-panel fixed bottom-4 right-4 z-40 w-[min(380px,calc(100vw-2rem))] overflow-hidden">
+  return <section aria-label="Feltöltések" className="vz-panel vz-upload-panel fixed bottom-4 right-4 z-40 w-[min(380px,calc(100vw-2rem))] overflow-hidden">
     <header className="vz-bar flex items-center gap-3 px-4 py-2.5">
       <div className="min-w-0 flex-1"><p className="truncate text-sm">{title}</p>{eta > 0 && <p className="truncate text-[0.6875rem] tabular-nums text-[#7d878e]">{formatBytes(rate)}/s · {formatEta(eta)}</p>}</div>
       {uploading ? <button onClick={onPauseAll} aria-label="Összes szüneteltetése" title="Összes szüneteltetése" className={iconButton}><Pause className="size-3.5" /></button> : paused > 0 ? <button onClick={onResumeAll} aria-label="Összes folytatása" title="Összes folytatása" className={iconButton}><Play className="size-3.5" /></button> : null}
+      {(active > 0 || paused > 0) && <button onClick={onCancelAll} aria-label="Összes megszakítása" title="Összes megszakítása" className={`${iconButton} hover:!text-[#ff5c35]`}><Square className="size-3.5" /></button>}
       {active === 0 && paused === 0 && <button onClick={onClearFinished} className="text-xs text-[#92969b] hover:text-[#ff5c35]">Bezárás</button>}
       <button onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? 'Kinyitás' : 'Összecsukás'} aria-expanded={!collapsed} className={iconButton}><ChevronDown className={`size-4 transition ${collapsed ? 'rotate-180' : ''}`} /></button>
     </header>
-    <div className="h-[2px] bg-[#ffffff0d]"><div className="h-full bg-[#ff5c35] transition-[width] duration-500" style={{ width: `${percent}%` }} /></div>
-    {!collapsed && <ul className="max-h-72 overflow-y-auto p-1.5">{items.map((item) => <li key={item.id} className="flex items-center gap-3 rounded-[6px] px-2.5 py-2 hover:bg-[#ffffff06]">
+    <div className="h-[2px] bg-[#ffffff0d]"><div className="vz-upload-bar h-full bg-[#ff5c35] transition-[width] duration-500" data-live={active > 0 || undefined} style={{ width: `${percent}%` }} /></div>
+    {!collapsed && <ul className="max-h-72 overflow-y-auto p-1.5">{items.map((item, index) => <li key={item.id} style={{ animationDelay: `${Math.min(index, 10) * 35}ms` }} className="vz-upload-row flex items-center gap-3 rounded-[6px] px-2.5 py-2 hover:bg-[#ffffff06]">
       <FileGlyph name={item.name} size="sm" />
       <div className="min-w-0 flex-1">
         <p className="truncate font-mono text-[0.8125rem] text-[#eef1f2]">{item.name}</p>
-        {item.error && (item.status === 'failed' || item.status === 'reselect') ? <p className="truncate text-xs text-[#ff7a6b]">{item.error}</p> : <div className="mt-1.5 flex items-center gap-2"><div className="h-[2px] flex-1 overflow-hidden rounded-full bg-[#ffffff12]"><div className={`h-full rounded-full transition-[width] duration-300 ${item.status === 'complete' ? 'bg-[#4fbf8b]' : 'bg-[#ff5c35]'}`} style={{ width: `${item.progress}%` }} /></div><span className="w-20 shrink-0 text-right text-[0.6875rem] tabular-nums text-[#7d878e]">{status(item)}</span></div>}
+        {item.error && (item.status === 'failed' || item.status === 'reselect') ? <p className="truncate text-xs text-[#ff7a6b]">{item.error}</p> : <div className="mt-1.5 flex items-center gap-2"><div className="h-[2px] flex-1 overflow-hidden rounded-full bg-[#ffffff12]"><div className={`h-full rounded-full transition-[width] duration-300 ${item.status === 'complete' ? 'bg-[#4fbf8b] vz-upload-done' : 'bg-[#ff5c35]'}`} style={{ width: `${item.progress}%` }} /></div><span className="w-20 shrink-0 text-right text-[0.6875rem] tabular-nums text-[#7d878e]">{status(item)}</span></div>}
       </div>
       {(item.status === 'uploading' || item.status === 'preparing') && <button onClick={() => onPause(item.id)} aria-label="Szüneteltetés" title="Szüneteltetés" className={iconButton}><Pause className="size-3.5" /></button>}
       {item.status === 'paused' && <button onClick={() => onResume(item.id)} aria-label="Folytatás" title="Folytatás" className={iconButton}><Play className="size-3.5" /></button>}

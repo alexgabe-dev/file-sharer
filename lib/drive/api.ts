@@ -20,6 +20,7 @@ export const updateVault = (token: string, changes: { name?: string; password?: 
 export const deleteVault = (token: string) => apiDelete<{ deleted: boolean }>(space(token))
 export const getUsage = (token: string) => apiGet<Usage>(`${space(token)}/usage`)
 
+export const listFolders = (token: string) => apiGet<ApiFolder[]>(`${space(token)}/folders`)
 export const createFolder = (token: string, name: string, parentId: string | null) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders`, { body: { name, parentId } })
 export const updateFolder = (token: string, id: string, patch: { name?: string; parentId?: string | null; starred?: boolean }) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
 export const updateFile = (token: string, id: string, patch: { name?: string; folderId?: string | null; starred?: boolean }) => apiJson<{ file: ApiFile }>(`${space(token)}/files/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })

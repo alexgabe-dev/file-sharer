@@ -35,6 +35,8 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
   const engines = useRef(new Map<string, ResumableUpload>())
   const activeUploads = useRef(0)
   const pausedRef = useRef(false)
+  // Cancelled uploads: late writes (IndexedDB saves, a server session opened mid-cancel) are undone, never kept.
+  const cancelled = useRef(new Set<string>())
   const pumpRef = useRef<() => void>(() => {})
 
   const refresh = useCallback(() => {
@@ -97,7 +99,14 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
         window.setTimeout(() => removeItem(item.id), 1200)
       },
       onError: (message, retryable) => updateItem(item.id, { status: 'failed', error: message, retryable }),
-      onPersist: (next) => { void putUploadRecord(next).catch(() => {}) },
+      onPersist: (next) => {
+        if (cancelled.current.has(item.id)) {
+          if (next.uploadId && token) void cancelUploadSession(token, next.uploadId).catch(() => {})
+          void deleteUpload(record.localId).catch(() => {})
+          return
+        }
+        void putUploadRecord(next).catch(() => {})
+      },
       onDeletePersist: () => { void deleteUpload(record.localId).catch(() => {}) },
       onDone: () => {
         engines.current.delete(item.id)
@@ -157,8 +166,12 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
     setQueue((items) => [...rejected, ...entries.map((entry) => entry.item), ...items])
     if (remoteToken) {
       entries.forEach((entry) => {
-        void putUploadBlob(entry.item.id, entry.file).catch(() => {})
-        void putUploadRecord(entry.record).catch(() => {})
+        const id = entry.item.id
+        // Blob first, record second: a record (what makes an upload come back after a reload) is only
+        // written once its file is safely stored, and never for an upload cancelled in the meantime.
+        void putUploadBlob(id, entry.file)
+          .then(() => cancelled.current.has(id) ? deleteUpload(id) : putUploadRecord(entry.record).then(() => { if (cancelled.current.has(id)) return deleteUpload(id) }))
+          .catch(() => {})
       })
       pending.current.push(...entries)
       pump()
@@ -191,6 +204,7 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
   }, [remoteToken, pump, updateItem])
 
   const cancelUpload = useCallback((id: string) => {
+    cancelled.current.add(id)
     pending.current = pending.current.filter((entry) => entry.item.id !== id)
     const engine = engines.current.get(id)
     if (engine) engine.cancel()
@@ -262,6 +276,13 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
     failedIds.forEach((id) => cancelUpload(id))
   }, [queue, cancelUpload])
 
+  /** Kill switch: stop everything not yet finished; queued files never start. */
+  const cancelAll = useCallback(() => {
+    const ids = new Set([...pending.current.map((entry) => entry.item.id), ...queue.filter((item) => item.status !== 'complete').map((item) => item.id)])
+    pending.current = []
+    ids.forEach((id) => cancelUpload(id))
+  }, [queue, cancelUpload])
+
   // Restore persisted uploads for this space on load (offer manual resume).
   useEffect(() => {
     if (!remoteToken) return
@@ -328,7 +349,7 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
     refresh()
   }, [refresh, repository])
 
-  return { reload, trashFolders, files, trash, folders, queue, addFiles, cancelUpload, retryUpload, pauseUpload, resumeUpload, reselectFile, pauseAll, resumeAll, retryFailed, cancelFailed, createFolder, moveToTrash, restore, permanentlyDelete, remoteError, remoteLoading }
+  return { reload, trashFolders, files, trash, folders, queue, addFiles, cancelUpload, retryUpload, pauseUpload, resumeUpload, reselectFile, pauseAll, resumeAll, retryFailed, cancelFailed, cancelAll, createFolder, moveToTrash, restore, permanentlyDelete, remoteError, remoteLoading }
 }
 
 export function useVisibleFiles(source: SharedFile[], activeFolderId: string, query: string, sort: FileSort, showingTrash: boolean) {

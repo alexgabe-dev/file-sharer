@@ -6,7 +6,8 @@ import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, Inbox, MoreHorizo
 import { useFileSpace } from '@/lib/files/use-file-space'
 import type { Folder, SharedFile } from '@/lib/files/types'
 import { downloadFile } from '@/lib/files/share'
-import { createFolder, emptyTrash, getUsage, listRequests, listShares, moveItems, purgeItems, requestUrl, restoreItems, revokeRequest, revokeShare, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type UploadRequest, type Usage } from '@/lib/drive/api'
+import { ApiError } from '@/lib/api/client'
+import { createFolder, listFolders, emptyTrash, getUsage, listRequests, listShares, moveItems, purgeItems, requestUrl, restoreItems, revokeRequest, revokeShare, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type UploadRequest, type Usage } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive/format'
 import { collectDropped, collectFromInput, type TreeFile } from '@/lib/drive/upload-tree'
@@ -285,7 +286,27 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const uploadTree = useCallback(async (entries: TreeFile[], baseFolderId: string | null) => {
     if (entries.length === 0) return
     const ensured = new Map<string, string | null>([['', baseFolderId]])
-    const knownChildren = (parentId: string | null) => childFolders.get(parentId) ?? []
+    // Names are compared the way the server stores them (NFC, trimmed), so "already there" is always recognised.
+    const same = (a: string, b: string) => a.normalize('NFC').trim() === b.normalize('NFC').trim()
+    let known: { id: string; name: string; parentId: string | null }[] = folders.map((folder) => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null }))
+    let fresh = false
+    const ensure = async (name: string, parentId: string | null): Promise<string> => {
+      const hit = known.find((folder) => folder.parentId === parentId && same(folder.name, name))
+      if (hit) return hit.id
+      try {
+        const created = (await createFolder(token, name, parentId)).folder
+        known.push({ id: created.id, name: created.name, parentId })
+        return created.id
+      } catch (error) {
+        // The local list was stale (another tab, a restore, a half-finished upload): reuse the folder the server has.
+        if (fresh || !(error instanceof ApiError) || error.code !== 'FOLDER_EXISTS') throw error
+        known = (await listFolders(token)).map((folder) => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null }))
+        fresh = true
+        const again = known.find((folder) => folder.parentId === parentId && same(folder.name, name))
+        if (!again) throw error
+        return again.id
+      }
+    }
     try {
       const paths = [...new Set(entries.map((entry) => entry.dirs.join('/')))].filter(Boolean)
       const allPaths = new Set<string>()
@@ -294,17 +315,48 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
         const parts = path.split('/')
         const parentId = ensured.get(parts.slice(0, -1).join('/')) ?? null
         const name = parts[parts.length - 1]
-        const existing = knownChildren(parentId).find((folder) => folder.name === name)
-        ensured.set(path, existing ? existing.id : (await createFolder(token, name, parentId)).folder.id)
+        ensured.set(path, await ensure(name, parentId))
       }
       if (allPaths.size > 0) void sync()
     } catch (error) { fail(error); return }
     const groups = new Map<string | null, File[]>()
     for (const entry of entries) { const target = ensured.get(entry.dirs.join('/')) ?? baseFolderId; const list = groups.get(target); if (list) list.push(entry.file); else groups.set(target, [entry.file]) }
     for (const [folderId, files] of groups) space.addFiles(files, folderId)
-  }, [childFolders, token, sync, fail, space])
+  }, [folders, token, sync, fail, space])
 
   const uploadTarget = nav.section === 'drive' && !searching ? nav.folderId : null
+
+  // Ctrl+V / Cmd+V: files copied in Explorer or Finder (or a screenshot) upload into the open folder.
+  const pasteTarget = useRef<{ enabled: boolean; folderId: string | null }>({ enabled: false, folderId: null })
+  pasteTarget.current = { enabled: nav.section === 'drive' && !searching, folderId: uploadTarget }
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const transfer = event.clipboardData
+      if (!transfer || !Array.from(transfer.types).includes('Files')) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return
+      event.preventDefault()
+      if (!pasteTarget.current.enabled) { notify('Beillesztéshez nyisd meg a meghajtót vagy egy mappát'); return }
+      const folderId = pasteTarget.current.folderId
+      void collectDropped(transfer).then((entries) => {
+        // A screenshot arrives as "image.png": give it a name that will still make sense later.
+        const now = new Date(); const pad = (value: number) => String(value).padStart(2, '0')
+        const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}.${pad(now.getMinutes())}.${pad(now.getSeconds())}`
+        const isShot = (entry: TreeFile) => entry.dirs.length === 0 && /^image\.(png|jpe?g|gif|webp)$/i.test(entry.file.name)
+        const shots = entries.filter(isShot).length
+        let shot = 0
+        const named = entries.map((entry) => {
+          if (!isShot(entry)) return entry
+          shot += 1
+          const name = `Beillesztett kép ${stamp}${shots > 1 ? ` (${shot})` : ''}.${entry.file.name.split('.').pop()}`
+          return { ...entry, file: new File([entry.file], name, { type: entry.file.type, lastModified: Date.now() }) }
+        })
+        if (named.length > 0) void uploadTree(named, folderId)
+      })
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [uploadTree, notify])
 
   // ---- Menus -----------------------------------------------------------------
   const itemEntries = useCallback((keys: string[]): MenuEntry[] => {
@@ -836,7 +888,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     <input ref={folderInput} type="file" multiple className="sr-only" tabIndex={-1} {...{ webkitdirectory: '', directory: '' }} onChange={(event) => { if (event.target.files?.length) void uploadTree(collectFromInput(event.target.files), uploadTarget); event.target.value = '' }} />
     <input ref={reselectInput} type="file" className="sr-only" tabIndex={-1} onChange={(event) => { const file = event.target.files?.[0]; const target = reselectTarget.current; reselectTarget.current = null; if (file && target) void space.reselectFile(target, file).catch(() => {}); event.target.value = '' }} />
 
-    <UploadPanel items={space.queue} onCancel={space.cancelUpload} onRetry={space.retryUpload} onPause={space.pauseUpload} onResume={space.resumeUpload} onPauseAll={space.pauseAll} onResumeAll={space.resumeAll} onReselect={(id) => { reselectTarget.current = id; reselectInput.current?.click() }} onClearFinished={() => space.queue.forEach((item) => space.cancelUpload(item.id))} />
+    <UploadPanel items={space.queue} onCancel={space.cancelUpload} onRetry={space.retryUpload} onPause={space.pauseUpload} onResume={space.resumeUpload} onPauseAll={space.pauseAll} onResumeAll={space.resumeAll} onCancelAll={space.cancelAll} onReselect={(id) => { reselectTarget.current = id; reselectInput.current?.click() }} onClearFinished={() => space.queue.forEach((item) => space.cancelUpload(item.id))} />
     <ContextMenu at={menu?.at ?? null} entries={menu?.entries ?? []} onClose={() => setMenu(null)} />
     {selection.count > 0 && !viewerId && <div role="toolbar" aria-label="Kijelölt elemek" className={`vz-selbar fixed bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#ffffff14] bg-[#161a20f2] p-1.5 pl-2 shadow-[0_18px_50px_-12px_#000000cc] backdrop-blur-md lg:left-[calc(50%+8rem)] ${details ? 'xl:left-[calc(50%-2rem)]' : ''}`}>
       <button onClick={() => setSelected(new Set())} aria-label="Kijelölés megszüntetése" title="Kijelölés megszüntetése (Esc)" className="flex size-9 items-center justify-center rounded-full text-[#a8aeb2] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]"><X className="size-4" /></button>
