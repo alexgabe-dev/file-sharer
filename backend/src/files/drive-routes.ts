@@ -133,7 +133,9 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
       }
       if ((name !== folder.name || parentId !== folder.parent_id) && siblingTaken(found.id, parentId, name, folder.id)) throw new ApiError(409, 'FOLDER_EXISTS', 'A folder with this name already exists.')
       const starred = typeof body.starred === 'boolean' ? Number(body.starred) : folder.starred
-      db.prepare('UPDATE folders SET name = ?, parent_id = ?, starred = ?, updated_at = ? WHERE id = ?').run(name, parentId, starred, now, folder.id)
+      // Starring is not a modification: only a rename or move bumps updated_at.
+      const touched = name !== folder.name || parentId !== folder.parent_id
+      db.prepare('UPDATE folders SET name = ?, parent_id = ?, starred = ?, updated_at = ? WHERE id = ?').run(name, parentId, starred, touched ? now : folder.updated_at, folder.id)
     })()
     return { folder: folderResponse(folderByInternal.get(folder.id) as FolderRow) }
   })
@@ -152,8 +154,14 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
       name = cleaned
     }
     const folderId = 'folderId' in body ? (targetFolder(found.id, body.folderId)?.id ?? null) : file.folder_id
+    if (name !== file.original_name) {
+      const clash = db.prepare(`SELECT 1 FROM files WHERE space_id = ? AND deleted_at IS NULL AND id <> ? AND original_name = ? AND ${folderId ? 'folder_id = ?' : 'folder_id IS NULL'}`)
+        .get(...[found.id, file.id, name, ...(folderId ? [folderId] : [])])
+      if (clash) throw new ApiError(409, 'FILE_EXISTS', 'A file with this name already exists here.')
+    }
     const starred = typeof body.starred === 'boolean' ? Number(body.starred) : file.starred
-    db.prepare('UPDATE files SET original_name = ?, folder_id = ?, starred = ?, updated_at = ? WHERE id = ?').run(name, folderId, starred, new Date().toISOString(), file.id)
+    const touched = name !== file.original_name || folderId !== file.folder_id
+    db.prepare('UPDATE files SET original_name = ?, folder_id = ?, starred = ?, updated_at = ? WHERE id = ?').run(name, folderId, starred, touched ? new Date().toISOString() : file.updated_at, file.id)
     return { file: fileResponse(fileById.get(found.id, file.public_id) as FileRow) }
   })
 

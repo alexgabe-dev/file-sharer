@@ -142,6 +142,16 @@ test('nested folders: create, rename, move with cycle protection, star, and zip 
   const patched = await owner.call('PATCH', `/api/v1/spaces/${DRIVE}/files/${file.id}`, { name: 'jegyzet.txt', starred: true })
   assert.equal(patched.json().file.name, 'jegyzet.txt')
   assert.equal(patched.json().file.starred, true)
+  // Starring alone does not count as a modification.
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  const starredOnly = await owner.call('PATCH', `/api/v1/spaces/${DRIVE}/files/${file.id}`, { starred: false })
+  assert.equal(starredOnly.json().file.updatedAt, patched.json().file.updatedAt)
+  // Renaming onto an existing name in the same folder is refused.
+  const sibling = await upload(app, owner.headers, DRIVE, { filename: 'masik.txt', mimetype: 'text/plain', data: Buffer.from('x') }, y2024.id)
+  const clash = await owner.call('PATCH', `/api/v1/spaces/${DRIVE}/files/${sibling.id}`, { name: 'jegyzet.txt' })
+  assert.equal(clash.statusCode, 409)
+  assert.equal(clash.json().error.code, 'FILE_EXISTS')
+  await owner.call('POST', `/api/v1/spaces/${DRIVE}/trash`, { ids: [sibling.id] })
 
   const moved = await owner.call('POST', `/api/v1/spaces/${DRIVE}/move`, { ids: [file.id], targetFolderId: photos.id })
   assert.equal(moved.statusCode, 200)
@@ -237,13 +247,16 @@ test('public share links: scope, password, expiry, revoke, and download switch',
   assert.equal((await anon(`/api/v1/public/shares/${share.token}`, grant)).statusCode, 200)
   assert.equal((await anon(`/api/v1/public/shares/${share.token}/download`, grant)).json().error.code, 'DOWNLOAD_DISABLED')
   assert.equal((await anon(`/api/v1/public/shares/${share.token}/files/${inside.id}/content?download=1`, grant)).statusCode, 403)
+  assert.equal((await anon(`/api/v1/public/shares/${share.token}/files/${inside.id}/content`, grant)).statusCode, 403)
 
   // Trashing the target, revoking, or expiring makes the link indistinguishable from an unknown one.
   await owner.call('POST', `/api/v1/spaces/${DRIVE}/trash`, { folderIds: [album.id] })
   assert.equal((await anon(`/api/v1/public/shares/${share.token}`, grant)).statusCode, 404)
   await owner.call('POST', `/api/v1/spaces/${DRIVE}/restore`, { folderIds: [album.id] })
   assert.equal((await anon(`/api/v1/public/shares/${share.token}`, grant)).statusCode, 200)
-  assert.equal((await owner.call('DELETE', `/api/v1/spaces/${DRIVE}/shares/${share.id}`)).statusCode, 200)
+  // Browsers send DELETE with a JSON content type and an empty body.
+  const revoked = await app.inject({ method: 'DELETE', url: `/api/v1/spaces/${DRIVE}/shares/${share.id}`, headers: { ...owner.headers, 'content-type': 'application/json' } })
+  assert.equal(revoked.statusCode, 200, revoked.body)
   assert.equal((await anon(`/api/v1/public/shares/${share.token}`, grant)).statusCode, 404)
 
   const fileShare = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { fileId: outside.id, expiresInDays: 0.000001 })).json().share

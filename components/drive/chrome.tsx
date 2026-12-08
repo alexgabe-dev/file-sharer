@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, Clock, HardDrive, Link2, Lock, LogOut, Pause, Play, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Clock, HardDrive, Link2, Lock, LogOut, Pause, Play, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react'
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
@@ -50,7 +50,7 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
     </div>}
     <div className="mt-auto space-y-4 border-t border-[#ffffff0d] p-5">
       {usage && <div>
-        <div className="flex items-baseline justify-between"><p className="vz-eyebrow">Tárhely</p><p className="font-mono text-[0.6875rem] text-[#7d878e]">{Math.round(percent)}%</p></div>
+        <div className="flex items-baseline justify-between"><p className="vz-eyebrow truncate pr-2" title="Ennek a tárhelynek a foglaltsága">{active?.name ?? 'Tárhely'}</p><p className="font-mono text-[0.6875rem] text-[#7d878e]">{Math.round(percent)}%</p></div>
         <div className="mt-2.5 h-[3px] overflow-hidden rounded-full bg-[#ffffff12]"><div className="h-full rounded-full bg-[#ff5c35] transition-[width] duration-700" style={{ width: `${Math.max(percent, usage.usedBytes > 0 ? 1.5 : 0)}%` }} /></div>
         <p className="mt-2 text-xs text-[#7d878e]"><span className="text-[#c9d0d4]">{formatBytes(usage.usedBytes)}</span> / {formatBytes(usage.quotaBytes)} · {usage.fileCount.toLocaleString('hu-HU')} fájl</p>
       </div>}
@@ -104,7 +104,8 @@ export function ContextMenu({ at, entries, onClose }: { at: { x: number; y: numb
   const [position, setPosition] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
   useLayoutEffect(() => {
     if (!at || !ref.current) return
-    const { width, height } = ref.current.getBoundingClientRect()
+    const width = ref.current.offsetWidth
+    const height = ref.current.offsetHeight
     setPosition({ left: Math.max(8, Math.min(at.x, window.innerWidth - width - 8)), top: Math.max(8, Math.min(at.y, window.innerHeight - height - 8)) })
     ref.current.querySelector<HTMLButtonElement>('button')?.focus()
   }, [at])
@@ -134,8 +135,14 @@ export function ContextMenu({ at, entries, onClose }: { at: { x: number; y: numb
   </div>
 }
 
-export function Toast({ message }: { message: string }) {
-  return <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-6 left-1/2 z-[70] -translate-x-1/2">
-    {message && <div className="toast-pop rounded-[6px] border border-[#ffffff1a] bg-[#161a20] px-4 py-2.5 text-sm text-[#f1f1ec] shadow-[0_18px_50px_-20px_#000]"><span className="mr-2 inline-block size-1.5 -translate-y-px rounded-full bg-[#ff5c35]" />{message}</div>}
+export type ToastState = { message: string; tone?: 'error'; action?: { label: string; onClick: () => void } }
+
+export function Toast({ toast }: { toast: ToastState | null }) {
+  return <div role="status" aria-live="polite" className="fixed bottom-6 left-1/2 z-[70] -translate-x-1/2">
+    {toast && <div key={toast.message} className="toast-pop flex items-center gap-3 rounded-[6px] border border-[#ffffff1a] bg-[#161a20] py-2 pl-4 pr-2 text-sm text-[#f1f1ec] shadow-[0_18px_50px_-20px_#000]">
+      {toast.tone === 'error' ? <AlertCircle className="size-4 shrink-0 text-[#ff6b5e]" /> : <span className="inline-block size-1.5 shrink-0 rounded-full bg-[#4fbf8b]" />}
+      <span className="py-0.5 pr-2">{toast.message}</span>
+      {toast.action && <button onClick={toast.action.onClick} className="rounded-[4px] px-2.5 py-1 font-medium text-[#ff8a6b] transition hover:bg-[#ff5c3517]">{toast.action.label}</button>}
+    </div>}
   </div>
 }

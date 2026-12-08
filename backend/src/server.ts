@@ -113,6 +113,14 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   })
   app.register(cookie)
   app.register(multipart, { limits: { files: 1, fields: 10, fieldSize: 1024 * 1024, parts: 20 } })
+  // Browsers may send DELETE/POST with a JSON content type and no body: treat that as {}.
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_request, body, done) => {
+    const text = typeof body === 'string' ? body : body.toString('utf8')
+    if (text.trim() === '') return done(null, {})
+    try { done(null, JSON.parse(text)) } catch {
+      done(Object.assign(new Error('Invalid JSON body.'), { statusCode: 400 }), undefined)
+    }
+  })
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_request, body, done) => done(null, body))
 
   const rateLimit = createRateLimiter(settings.rateLimitMax, settings.rateLimitWindowMs)
@@ -200,6 +208,9 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     }
     if (statusCode === 415 || code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') {
       return reply.code(415).send({ error: { code: 'INVALID_REQUEST', message: 'This content type is not supported.' } })
+    }
+    if (statusCode && statusCode >= 400 && statusCode < 500) {
+      return reply.code(statusCode).send({ error: { code: 'INVALID_REQUEST', message: 'The request is invalid.' } })
     }
     return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong.' } })
   })

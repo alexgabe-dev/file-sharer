@@ -4,6 +4,7 @@ const MESSAGES: Record<string, string> = {
   FILE_NOT_FOUND: 'A fájl már nem létezik.',
   FOLDER_NOT_FOUND: 'A mappa már nem létezik.',
   FOLDER_EXISTS: 'Ilyen nevű mappa már van itt.',
+  FILE_EXISTS: 'Ilyen nevű fájl már van itt.',
   INVALID_FOLDER: 'Érvénytelen mappanév.',
   INVALID_FILENAME: 'Érvénytelen fájlnév.',
   INVALID_MOVE: 'Mappa nem helyezhető saját magába.',

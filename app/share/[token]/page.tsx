@@ -21,7 +21,8 @@ function toShared(token: string, file: PublicShareFile, allowDownload: boolean):
   return {
     id: file.id, name: file.name, kind, sizeBytes: file.sizeBytes, status: file.status, color: 'bg-secondary', mimeType: file.mimeType,
     uploadedAt: Date.parse(file.uploadedAt), uploadedLabel: '', updatedAt: Date.parse(file.updatedAt ?? file.uploadedAt), folderId: file.folderId ?? 'all',
-    src: kind === 'document' ? undefined : publicContentUrl(token, file.id),
+    // Without download rights the original image is not served: show the (large) thumbnail instead.
+    src: kind === 'video' ? publicContentUrl(token, file.id) : kind === 'image' ? (allowDownload ? publicContentUrl(token, file.id) : file.hasThumbnail ? publicThumbnailUrl(token, file.id) : undefined) : undefined,
     thumbnailUrl: file.hasThumbnail ? publicThumbnailUrl(token, file.id) : undefined,
     downloadUrl: allowDownload ? publicContentUrl(token, file.id, true) : undefined,
     width: file.width ?? undefined, height: file.height ?? undefined, durationSeconds: file.durationSeconds ?? undefined,
@@ -41,7 +42,21 @@ export default function SharePage() {
   const { token } = useParams<{ token: string }>()
   const [state, setState] = useState<'loading' | 'password' | 'gone' | 'error' | 'ready'>('loading')
   const [data, setData] = useState<PublicShare | null>(null)
-  const [folderId, setFolderId] = useState<string | null>(null)
+  const [folderId, setFolderState] = useState<string | null>(null)
+  // Keep the open folder in the URL (?f=) so back/forward and reloads work.
+  useEffect(() => {
+    const read = () => setFolderState(new URLSearchParams(window.location.search).get('f'))
+    read()
+    window.addEventListener('popstate', read)
+    return () => window.removeEventListener('popstate', read)
+  }, [])
+  const setFolderId = useCallback((next: string | null) => {
+    setFolderState(next)
+    const url = new URL(window.location.href)
+    if (next) url.searchParams.set('f', next); else url.searchParams.delete('f')
+    window.history.pushState(null, '', url)
+    window.scrollTo({ top: 0 })
+  }, [])
   const [viewerId, setViewerId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -61,7 +76,7 @@ export default function SharePage() {
   }, [data, token, allowDownload])
   const folders = useMemo<Folder[]>(() => (data?.folders ?? []).map((folder) => ({ id: folder.id, name: folder.name, parentId: folder.parentId, tone: '' })), [data])
   const rootId = data?.share.rootFolderId ?? null
-  const current = folderId ?? rootId
+  const current = folderId && folders.some((folder) => folder.id === folderId) ? folderId : rootId
   const folderById = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders])
   const shownFolders = useMemo(() => folders.filter((folder) => folder.parentId === current).sort((a, b) => compareNames(a.name, b.name)), [folders, current])
   const shownFiles = useMemo(() => data?.file ? files : files.filter((file) => file.folderId === current).sort((a, b) => compareNames(a.name, b.name)), [data, files, current])
@@ -85,7 +100,7 @@ export default function SharePage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           {data.share.expiresAt && <p className="vz-eyebrow mb-3">{formatExpiry(data.share.expiresAt)}</p>}
-          <h1 className="vz-title truncate text-[clamp(2rem,5vw,3.25rem)]">{data.share.name}</h1>
+          <h1 className="vz-title truncate text-[clamp(2rem,5vw,3.25rem)]">{trail.length > 0 ? trail[trail.length - 1].name : data.share.name}</h1>
         </div>
         {allowDownload && <button onClick={() => single ? downloadFile(single) : zip(publicZipUrl(token))} className="vz-btn vz-btn-orange"><Download className="size-4" /> {single ? `Letöltés · ${formatBytes(single.sizeBytes)}` : 'Letöltés ZIP-ben'}</button>}
       </div>
@@ -93,7 +108,7 @@ export default function SharePage() {
       {single ? <button onClick={() => setViewerId(single.id)} className="vz-panel mt-8 block w-full overflow-hidden text-left">
         <div className="vz-bar flex items-center gap-4 px-3.5 py-2.5"><span className="vz-dots" aria-hidden><i /><i /><i /></span><span className="vz-path min-w-0 flex-1 truncate px-3 py-1">{single.name}</span></div>
         <div className="flex aspect-[16/9] max-h-[70vh] items-center justify-center bg-[#0c0e11]">
-          {single.thumbnailUrl ? <img src={single.thumbnailUrl} alt="" decoding="async" className="size-full object-contain" /> : <span className="font-mono text-sm text-[#92969b]">{formatBytes(single.sizeBytes)} · {formatDate(single.updatedAt ?? single.uploadedAt)}</span>}
+          {single.kind === 'image' && single.src ? <img src={single.src} alt={single.name} decoding="async" className="size-full object-contain object-center" /> : single.thumbnailUrl ? <img src={single.thumbnailUrl} alt="" decoding="async" className="size-full object-contain object-center" /> : <span className="font-mono text-sm text-[#92969b]">{formatBytes(single.sizeBytes)} · {formatDate(single.updatedAt ?? single.uploadedAt)}</span>}
         </div>
       </button> : <section className="vz-panel mt-8">
         <div className="vz-bar flex items-center gap-4 rounded-t-[12px] px-3.5 py-2.5">
@@ -104,19 +119,20 @@ export default function SharePage() {
           </nav>
         </div>
         <div className="min-h-[40vh] space-y-6 p-3.5" onClick={(event) => {
+          if (event.detail > 1) return // a double click must not open the next level / viewer twice
           const key = (event.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key
           if (!key) return
           if (key.startsWith('d:')) setFolderId(key.slice(2)); else setViewerId(key.slice(2))
         }}>
           {shownFolders.length === 0 && shownFiles.length === 0 && <p className="py-20 text-center text-sm text-[#92969b]">Üres mappa</p>}
-          {shownFolders.length > 0 && <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5">{shownFolders.map((folder) => <FolderCard key={folder.id} folder={folder} selected={false} draggable={false} />)}</div>}
+          {shownFolders.length > 0 && <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">{shownFolders.map((folder) => <FolderCard key={folder.id} folder={folder} selected={false} draggable={false} />)}</div>}
           {shownFiles.length > 0 && <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={false} draggable={false} />)}</div>}
         </div>
         <div className="rounded-b-[12px] border-t border-[#ffffff0d] bg-[#161a20] px-4 py-2 text-xs text-[#7d878e]">{shownFolders.length > 0 && `${shownFolders.length} mappa · `}{shownFiles.length} fájl</div>
       </section>}
     </div>
 
-    {viewerFile && <div style={VIEWER_THEME}><FileViewer file={viewerFile} labels={VIEWER_LABELS} hideShare hideDownload={!allowDownload} onClose={() => setViewerId(null)} onShare={() => {}} onDownload={() => { if (allowDownload) downloadFile(viewerFile) }}
+    {viewerFile && <div style={VIEWER_THEME}><FileViewer file={viewerFile} labels={VIEWER_LABELS} meta={`${formatBytes(viewerFile.sizeBytes)} · ${formatDate(viewerFile.updatedAt ?? viewerFile.uploadedAt)}`} hideShare hideDownload={!allowDownload} onClose={() => setViewerId(null)} onShare={() => {}} onDownload={() => { if (allowDownload) downloadFile(viewerFile) }}
       hasPrevious={viewerIndex > 0} hasNext={viewerIndex < shownFiles.length - 1} previousFile={shownFiles[viewerIndex - 1]} nextFile={shownFiles[viewerIndex + 1]}
       onPrevious={() => { if (viewerIndex > 0) setViewerId(shownFiles[viewerIndex - 1].id) }} onNext={() => { if (viewerIndex < shownFiles.length - 1) setViewerId(shownFiles[viewerIndex + 1].id) }}
       position={shownFiles.length > 1 ? { index: viewerIndex, total: shownFiles.length } : undefined} /></div>}

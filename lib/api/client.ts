@@ -59,7 +59,7 @@ export function apiJson<T>(path: string, options: { method?: 'POST' | 'PUT' | 'P
 export function apiDelete<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, {
     method: 'DELETE',
-    headers: csrfHeaders({ 'Content-Type': 'application/json' }),
+    headers: csrfHeaders(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     body: body === undefined ? undefined : JSON.stringify(body),
   })
 }

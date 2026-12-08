@@ -260,3 +260,7 @@ html.vz .confirm-pop, html.vz .drive-menu { background: #161a20; border-color: #
 .vz-folder path { fill: #ff5c35; opacity: .55; }
 .vz-folder .vz-folder-tab { opacity: 1; }
 }
+
+/* While a multi-selection is in progress every checkbox stays visible. */
+[data-selecting='true'] [data-action='toggle'] { opacity: 1; }
+.vz-marquee { position: fixed; z-index: 40; pointer-events: none; border: 1px solid #ff5c35; background: #ff5c351a; border-radius: 2px; }
