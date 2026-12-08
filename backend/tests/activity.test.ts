@@ -74,7 +74,9 @@ test('activity log: bursts merge, locked vaults stay quiet, owner only', async (
   assert.equal((await owner.call('POST', `/api/v1/spaces/${VAULT}/folders`, { name: 'Titkos mappa' })).statusCode, 201)
   await owner.call('POST', `/api/v1/spaces/${VAULT}/lock`, {})
 
-  const log = await owner.call('GET', '/api/v1/activity')
+  const log = await owner.call('GET', '/api/v1/naplo')
+  // The old path answers the same (clients still on the previous build).
+  assert.deepEqual((await owner.call('GET', '/api/v1/activity')).json(), log.json())
   assert.equal(log.statusCode, 200, log.body)
   const entries = log.json().entries as Array<{ action: string; count: number; target: string | null; space: { locked: boolean } | null; actor: string }>
   const upload1 = entries.find((entry) => entry.action === 'upload')
@@ -90,14 +92,14 @@ test('activity log: bursts merge, locked vaults stay quiet, owner only', async (
   // Members cannot read the log or the device list.
   const member = await loginAs(app, 'barnus-pass')
   assert.equal((await member.call('GET', '/api/v1/activity')).statusCode, 403)
-  assert.equal((await member.call('GET', '/api/v1/auth/sessions')).statusCode, 403)
+  assert.equal((await member.call('GET', '/api/v1/eszkozok')).statusCode, 403)
 
   // Devices: both sessions listed, the other one can be signed out.
-  const sessions = (await owner.call('GET', '/api/v1/auth/sessions')).json() as Array<{ id: string; current: boolean; role: string }>
+  const sessions = (await owner.call('GET', '/api/v1/eszkozok')).json() as Array<{ id: string; current: boolean; role: string }>
   assert.equal(sessions.length, 2)
   assert.equal(sessions.filter((session) => session.current).length, 1)
   const other = sessions.find((session) => !session.current)!
-  assert.equal((await owner.call('DELETE', `/api/v1/auth/sessions/${other.id}`)).statusCode, 200)
+  assert.equal((await owner.call('DELETE', `/api/v1/eszkozok/${other.id}`)).statusCode, 200)
   assert.equal((await member.call('GET', `/api/v1/spaces/${VAULT}`)).statusCode, 401)
   assert.equal((await owner.call('DELETE', `/api/v1/auth/sessions/${sessions.find((session) => session.current)!.id}`)).statusCode, 400)
   await app.close()

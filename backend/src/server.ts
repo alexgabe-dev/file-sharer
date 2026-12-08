@@ -1,4 +1,4 @@
-import Fastify, { type FastifyRequest } from 'fastify'
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import cors from '@fastify/cors'
 import cookie from '@fastify/cookie'
 import multipart from '@fastify/multipart'
@@ -392,7 +392,9 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     if (request.accessSession?.scope !== 'owner') throw new ApiError(403, 'FORBIDDEN', 'Only the owner can see this.')
   }
 
-  app.get('/api/v1/activity', async (request, reply) => {
+  // Neutral paths first: ad and tracking blockers drop requests to URLs like "/activity" before they leave
+  // the browser (the page then sees "no connection"). The old paths stay for clients still on them.
+  const activityHandler = async (request: FastifyRequest, reply: FastifyReply) => {
     ownerOnly(request)
     reply.header('Cache-Control', 'private, no-store')
     const query = request.query as { before?: string; limit?: string }
@@ -425,16 +427,18 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
       }),
       nextBefore: rows.length > limit ? page[page.length - 1].id : null,
     }
-  })
+  }
+  for (const path of ['/api/v1/naplo', '/api/v1/activity']) app.get(path, activityHandler)
 
-  app.get('/api/v1/auth/sessions', async (request, reply) => {
+  const devicesHandler = async (request: FastifyRequest, reply: FastifyReply) => {
     ownerOnly(request)
     reply.header('Cache-Control', 'private, no-store')
     const rows = db.prepare('SELECT id, created_at, last_seen_at, scope, user_agent, ip FROM access_sessions WHERE revoked_at IS NULL AND expires_at > ? ORDER BY last_seen_at DESC').all(new Date().toISOString()) as Array<{ id: string; created_at: string; last_seen_at: string; scope: string; user_agent: string | null; ip: string | null }>
     return rows.map((row) => ({ id: row.id, createdAt: row.created_at, lastSeenAt: row.last_seen_at, role: row.scope === 'owner' ? 'owner' : 'member', device: row.user_agent ? deviceLabel(row.user_agent) : null, ip: row.ip, current: row.id === request.accessSession?.id }))
-  })
+  }
+  for (const path of ['/api/v1/eszkozok', '/api/v1/auth/sessions']) app.get(path, devicesHandler)
 
-  app.delete('/api/v1/auth/sessions/:sessionId', async (request) => {
+  const revokeDeviceHandler = async (request: FastifyRequest) => {
     ownerOnly(request)
     const { sessionId } = request.params as { sessionId: string }
     if (sessionId === request.accessSession?.id) throw new ApiError(400, 'INVALID_REQUEST', 'Use sign out for this device.')
@@ -442,14 +446,16 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     if (result.changes === 0) throw new ApiError(404, 'SESSION_NOT_FOUND', 'This session no longer exists.')
     logActivity(db, actorOf(request), { action: 'session_revoked', detail: sessionId }, request.ip)
     return { revoked: true }
-  })
+  }
+  for (const path of ['/api/v1/eszkozok/:sessionId', '/api/v1/auth/sessions/:sessionId']) app.delete(path, revokeDeviceHandler)
 
-  app.post('/api/v1/auth/sessions/revoke-others', async (request) => {
+  const revokeOthersHandler = async (request: FastifyRequest) => {
     ownerOnly(request)
     const result = db.prepare('UPDATE access_sessions SET revoked_at = ? WHERE revoked_at IS NULL AND id != ?').run(new Date().toISOString(), request.accessSession?.id ?? '')
     if (result.changes > 0) logActivity(db, actorOf(request), { action: 'session_revoked', count: result.changes }, request.ip)
     return { revoked: result.changes }
-  })
+  }
+  for (const path of ['/api/v1/eszkozok/tobbi-kijelentkeztetese', '/api/v1/auth/sessions/revoke-others']) app.post(path, revokeOthersHandler)
 
   app.post('/api/v1/spaces/:token/lock', async (request) => {
     const found = requireSpace((request.params as { token: string }).token)
