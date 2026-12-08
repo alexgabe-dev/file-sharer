@@ -60,6 +60,7 @@ export const getPublicShare = (shareToken: string) => apiGet<PublicShare>(public
 export const unlockPublicShare = (shareToken: string, password: string) => apiJson<{ unlocked: boolean }>(`${publicBase(shareToken)}/unlock`, { body: { password } })
 export const publicContentUrl = (shareToken: string, fileId: string, download = false) => `${apiBaseUrl()}${publicBase(shareToken)}/files/${encodeURIComponent(fileId)}/content${download ? '?download=1' : ''}`
 export const publicThumbnailUrl = (shareToken: string, fileId: string) => `${apiBaseUrl()}${publicBase(shareToken)}/files/${encodeURIComponent(fileId)}/thumbnail`
+export const publicPreviewUrl = (shareToken: string, fileId: string) => `${apiBaseUrl()}${publicBase(shareToken)}/files/${encodeURIComponent(fileId)}/preview`
 export const publicZipUrl = (shareToken: string) => `${apiBaseUrl()}${publicBase(shareToken)}/download`
 
 // ---- File request links (anyone can upload into one folder, sees nothing) ----

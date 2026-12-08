@@ -23,6 +23,7 @@ export function sendStoredFile(request: FastifyRequest, reply: FastifyReply, sto
     .header('Content-Type', inline ? file.mime_type : 'application/octet-stream')
     .header('Content-Disposition', contentDisposition(file.original_name, inline))
     .header('Content-Security-Policy', CONTENT_CSP)
+    .header('X-Content-Type-Options', 'nosniff')
     .header('Cache-Control', options.cacheControl ?? 'private, max-age=3600')
     .header('Accept-Ranges', 'bytes')
   if (range) {

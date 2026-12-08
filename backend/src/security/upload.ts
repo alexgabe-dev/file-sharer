@@ -1,4 +1,6 @@
 export const MAX_FILENAME_LENGTH = 255
+/** How many leading bytes are read to detect a file's type (SVG headers can be long). */
+export const SNIFF_BYTES = 4096
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -55,10 +57,41 @@ export function detectFileType(buffer: Buffer): string | null {
     if (['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis'].includes(brand)) return 'image/heic'
     if (['mif1', 'msf1', 'heif'].includes(brand)) return 'image/heif'
     if (['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'dash', 'M4V ', 'M4VH', 'M4VP', 'F4V ', 'F4P '].includes(brand)) return 'video/mp4'
+    if (brand === 'avif' || brand === 'avis') return 'image/avif'
     return null
   }
 
+  // AVI: RIFF....AVI
+  if (buffer.length >= 12 && ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 4) === 'AVI ') return 'video/x-msvideo'
+
+  // TIFF: little-endian "II*\0" or big-endian "MM\0*"
+  if ((buffer[0] === 0x49 && buffer[1] === 0x49 && buffer[2] === 0x2a && buffer[3] === 0x00) || (buffer[0] === 0x4d && buffer[1] === 0x4d && buffer[2] === 0x00 && buffer[3] === 0x2a)) return 'image/tiff'
+
+  // BMP: "BM" followed by a known DIB header size at offset 14.
+  if (buffer.length >= 18 && buffer[0] === 0x42 && buffer[1] === 0x4d && [12, 40, 52, 56, 64, 108, 124].includes(buffer.readUInt32LE(14))) return 'image/bmp'
+
+  // ICO: reserved 0, type 1, 1–255 images, and a zero reserved byte in the first entry.
+  if (buffer.length >= 22 && buffer[0] === 0 && buffer[1] === 0 && buffer[2] === 1 && buffer[3] === 0 && buffer[4] > 0 && buffer[5] === 0 && buffer[9] === 0) return 'image/x-icon'
+
+  if (looksLikeSvg(buffer)) return 'image/svg+xml'
+
   return null
+}
+
+/**
+ * SVG is text, so it is recognised by its root element after any XML
+ * declaration, comments and doctype. It is thumbnailed but never served
+ * inline (it can carry scripts), only as a rendered raster preview.
+ */
+function looksLikeSvg(buffer: Buffer) {
+  if (buffer.includes(0)) return false
+  let text = buffer.toString('utf8').replace(/^\uFEFF/, '')
+  for (let i = 0; i < 20; i++) {
+    const before = text
+    text = text.replace(/^\s+/, '').replace(/^<\?xml[\s\S]*?\?>/, '').replace(/^<!--[\s\S]*?-->/, '').replace(/^<!DOCTYPE[^>[]*(\[[\s\S]*?\])?\s*>/i, '')
+    if (text === before) break
+  }
+  return /^<svg[\s>:]/i.test(text)
 }
 
 /**

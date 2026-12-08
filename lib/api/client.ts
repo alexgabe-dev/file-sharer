@@ -74,6 +74,11 @@ export function thumbnailUrl(token: string, fileId: string) {
   return `${baseUrl}/api/v1/spaces/${encodeURIComponent(token)}/files/${encodeURIComponent(fileId)}/thumbnail`
 }
 
+export function previewUrl(token: string, fileId: string) {
+  if (!baseUrl) return ''
+  return `${baseUrl}/api/v1/spaces/${encodeURIComponent(token)}/files/${encodeURIComponent(fileId)}/preview`
+}
+
 export function downloadUrl(token: string, fileId: string) {
   const url = contentUrl(token, fileId)
   if (!url) return ''

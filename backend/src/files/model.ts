@@ -8,11 +8,11 @@ export type FileRow = {
   id: string; public_id: string; space_id: string; folder_id: string | null
   original_name: string; storage_key: string; mime_type: string; size_bytes: number
   uploaded_at: string; updated_at: string | null; status: string; width: number | null; height: number | null
-  duration_seconds: number | null; thumbnail_storage_key: string | null
+  duration_seconds: number | null; thumbnail_storage_key: string | null; preview_storage_key: string | null
   deleted_at: string | null; folder_public_id: string | null; slug: string | null; starred: number; uploader_name: string | null
 }
 
-export const FILE_SELECT = `SELECT f.id, f.public_id, f.space_id, f.folder_id, f.original_name, f.storage_key, f.mime_type, f.size_bytes, f.uploaded_at, f.updated_at, f.status, f.width, f.height, f.duration_seconds, f.thumbnail_storage_key, f.deleted_at, f.slug, f.starred, f.uploader_name, fol.public_id AS folder_public_id FROM files f LEFT JOIN folders fol ON fol.id = f.folder_id`
+export const FILE_SELECT = `SELECT f.id, f.public_id, f.space_id, f.folder_id, f.original_name, f.storage_key, f.mime_type, f.size_bytes, f.uploaded_at, f.updated_at, f.status, f.width, f.height, f.duration_seconds, f.thumbnail_storage_key, f.preview_storage_key, f.deleted_at, f.slug, f.starred, f.uploader_name, fol.public_id AS folder_public_id FROM files f LEFT JOIN folders fol ON fol.id = f.folder_id`
 
 export function fileResponse(row: FileRow) {
   return {
@@ -28,6 +28,7 @@ export function fileResponse(row: FileRow) {
     height: row.height,
     durationSeconds: row.duration_seconds,
     hasThumbnail: Boolean(row.thumbnail_storage_key),
+    hasPreview: Boolean(row.preview_storage_key),
     slug: row.slug,
     starred: Boolean(row.starred),
     deletedAt: row.deleted_at,

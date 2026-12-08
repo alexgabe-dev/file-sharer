@@ -231,8 +231,8 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     const row = fileInShare(share, (request.params as { fileId: string }).fileId)
     const download = (request.query as { download?: string }).download === '1'
     // With downloads disabled the original is never served: images are shown through their
-    // thumbnail, other files not at all. Video can only be streamed inline (no attachment).
-    if (!share.allow_download && (download || !row.mime_type.startsWith('video/'))) throw new ApiError(403, 'DOWNLOAD_DISABLED', 'Downloads are disabled for this link.')
+    // thumbnail, other files not at all. Video and audio can only be streamed inline (no attachment).
+    if (!share.allow_download && (download || !(row.mime_type.startsWith('video/') || row.mime_type.startsWith('audio/')))) throw new ApiError(403, 'DOWNLOAD_DISABLED', 'Downloads are disabled for this link.')
     return sendStoredFile(request, reply, storage, row, { download, cacheControl: 'private, max-age=600' })
   })
 
@@ -240,6 +240,14 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     const share = openShare(request)
     const row = fileInShare(share, (request.params as { fileId: string }).fileId)
     return sendThumbnail(reply, storage, row.thumbnail_storage_key, 'private, max-age=86400')
+  })
+
+  // The large rendered preview is close to the original, so it follows the download setting.
+  app.get(`${PUBLIC_PREFIX}:shareToken/files/:fileId/preview`, async (request, reply) => {
+    const share = openShare(request)
+    const row = fileInShare(share, (request.params as { fileId: string }).fileId)
+    if (!share.allow_download) throw new ApiError(403, 'DOWNLOAD_DISABLED', 'Downloads are disabled for this link.')
+    return sendThumbnail(reply, storage, row.preview_storage_key, 'private, max-age=86400')
   })
 
   app.get(`${PUBLIC_PREFIX}:shareToken/download`, async (request, reply) => {

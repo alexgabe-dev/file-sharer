@@ -1,9 +1,10 @@
-import sharp from 'sharp'
+import sharp, { type Metadata, type Sharp } from 'sharp'
 import { randomUUID } from 'node:crypto'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync, statSync } from 'node:fs'
 import type Database from 'better-sqlite3'
 import type { FileStorage } from '../storage/file-storage'
 import { runBinary } from './exec'
+import { browserDisplayableImage } from '../security/media'
 
 export type MediaSettings = {
   ffmpegPath: string
@@ -21,12 +22,18 @@ type ProcessingRow = {
   mime_type: string
   storage_key: string
   thumbnail_storage_key: string | null
+  preview_storage_key: string | null
   processing_attempts: number
   deleted_at: string | null
 }
 
 export const isImageMime = (mime: string) => mime.startsWith('image/')
 export const isVideoMime = (mime: string) => mime.startsWith('video/')
+
+/** Largest SVG that is rasterised; bigger ones are almost always embedded bitmaps. */
+const MAX_SVG_BYTES = 20 * 1024 * 1024
+/** Long edge of the rendered preview for images browsers cannot show themselves. */
+export const PREVIEW_MAX_DIMENSION = 2560
 
 export type VideoProbe = { duration: number; width: number | null; height: number | null; hasVideo: boolean }
 
@@ -62,7 +69,7 @@ export class MediaProcessor {
 
   /** Process a file. Resolves `true` when the job should be retried later. */
   async process(publicId: string): Promise<boolean> {
-    const row = this.db.prepare('SELECT id, public_id, mime_type, storage_key, thumbnail_storage_key, processing_attempts, deleted_at FROM files WHERE public_id = ?').get(publicId) as ProcessingRow | undefined
+    const row = this.db.prepare('SELECT id, public_id, mime_type, storage_key, thumbnail_storage_key, preview_storage_key, processing_attempts, deleted_at FROM files WHERE public_id = ?').get(publicId) as ProcessingRow | undefined
     if (!row || row.deleted_at) return false
 
     if (!isImageMime(row.mime_type) && !isVideoMime(row.mime_type)) {
@@ -95,9 +102,35 @@ export class MediaProcessor {
     return rows.map((row) => row.public_id)
   }
 
-  private async processImage(row: ProcessingRow) {
+  /**
+   * Open an image for Sharp. SVG is read into memory first: with no file path
+   * there is no base location, so references to other files on disk cannot be
+   * resolved while rendering. Formats Sharp cannot decode (BMP, ICO, some HEIC)
+   * are converted to PNG by ffmpeg first.
+   */
+  private async openImage(row: ProcessingRow, density?: number): Promise<{ image: Sharp; cleanup: () => void }> {
     const input = this.storage.resolveInternalPath(row.storage_key)
-    const metadata = await sharp(input, { limitInputPixels: this.settings.maxProcessableImagePixels }).metadata()
+    const limitInputPixels = this.settings.maxProcessableImagePixels
+    if (row.mime_type === 'image/svg+xml') {
+      if (statSync(input).size > MAX_SVG_BYTES) throw new Error('SVG is too large to render')
+      return { image: sharp(readFileSync(input), { limitInputPixels, density: density ?? 72 }), cleanup: () => {} }
+    }
+    try {
+      const image = sharp(input, { limitInputPixels })
+      await image.metadata()
+      return { image, cleanup: () => {} }
+    } catch {
+      const pngPath = `${this.storage.tempFilePath('frame')}.png`
+      const frame = await runBinary(this.settings.ffmpegPath, ['-i', input, '-frames:v', '1', '-y', pngPath], { timeoutMs: this.settings.mediaProcessingTimeoutMs })
+      if (frame.code !== 0) { rmSync(pngPath, { force: true }); throw new Error('this image format cannot be decoded') }
+      return { image: sharp(pngPath, { limitInputPixels }), cleanup: () => rmSync(pngPath, { force: true }) }
+    }
+  }
+
+  private async processImage(row: ProcessingRow) {
+    const first = await this.openImage(row)
+    let metadata: Metadata
+    try { metadata = await first.image.metadata() } finally { first.cleanup() }
     const width = metadata.width ?? 0
     const height = metadata.height ?? 0
     const orientation = metadata.orientation ?? 1
@@ -105,16 +138,41 @@ export class MediaProcessor {
     const finalWidth = swapped ? height : width
     const finalHeight = swapped ? width : height
 
-    const thumbnail = await sharp(input, { limitInputPixels: this.settings.maxProcessableImagePixels })
-      .rotate()
-      .resize({ width: this.settings.thumbnailMaxDimension, height: this.settings.thumbnailMaxDimension, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 82 })
-      .toBuffer()
+    // Vector art is rendered big enough that small icons still give a usable thumbnail.
+    const isSvg = row.mime_type === 'image/svg+xml'
+    const longEdge = Math.max(width, height, 1)
+    const svgDensity = (target: number) => Math.min(2400, Math.max(72, Math.round((72 * target) / longEdge)))
+
+    const thumbSource = await this.openImage(row, isSvg ? svgDensity(this.settings.thumbnailMaxDimension) : undefined)
+    let thumbnail: Buffer
+    try {
+      thumbnail = await thumbSource.image
+        .rotate()
+        .resize({ width: this.settings.thumbnailMaxDimension, height: this.settings.thumbnailMaxDimension, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toBuffer()
+    } finally { thumbSource.cleanup() }
+
+    // Images a browser cannot show as-is (SVG, TIFF, HEIC) also get a large preview.
+    let preview: Buffer | null = null
+    if (!browserDisplayableImage(row.mime_type)) {
+      const previewSource = await this.openImage(row, isSvg ? svgDensity(PREVIEW_MAX_DIMENSION) : undefined)
+      try {
+        preview = await previewSource.image
+          .rotate()
+          .resize({ width: PREVIEW_MAX_DIMENSION, height: PREVIEW_MAX_DIMENSION, fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 86 })
+          .toBuffer()
+      } finally { previewSource.cleanup() }
+    }
 
     const thumbnailKey = `thumbs/${randomUUID()}`
     this.storage.writeObject(thumbnailKey, thumbnail)
+    const previewKey = preview ? `thumbs/${randomUUID()}` : null
+    if (preview && previewKey) this.storage.writeObject(previewKey, preview)
     if (row.thumbnail_storage_key && row.thumbnail_storage_key !== thumbnailKey) this.storage.remove(row.thumbnail_storage_key)
-    this.db.prepare('UPDATE files SET width = ?, height = ?, thumbnail_storage_key = ? WHERE id = ?').run(finalWidth, finalHeight, thumbnailKey, row.id)
+    if (row.preview_storage_key && row.preview_storage_key !== previewKey) this.storage.remove(row.preview_storage_key)
+    this.db.prepare('UPDATE files SET width = ?, height = ?, thumbnail_storage_key = ?, preview_storage_key = ? WHERE id = ?').run(finalWidth || null, finalHeight || null, thumbnailKey, previewKey, row.id)
   }
 
   private async processVideo(row: ProcessingRow) {
