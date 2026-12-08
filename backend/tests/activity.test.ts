@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto'
 import { buildServer } from '../src/server'
 import { openDatabase } from '../src/db/database'
 import { migrate } from '../src/db/migrate'
+import { logActivity } from '../src/activity'
+import { runDigest } from '../src/notify'
 
 const ORIGIN = 'https://frontend.example'
 const DRIVE = 'drive-token-0123456789'
@@ -99,4 +101,33 @@ test('activity log: bursts merge, locked vaults stay quiet, owner only', async (
   assert.equal((await member.call('GET', `/api/v1/spaces/${VAULT}`)).statusCode, 401)
   assert.equal((await owner.call('DELETE', `/api/v1/auth/sessions/${sessions.find((session) => session.current)!.id}`)).statusCode, 400)
   await app.close()
+})
+
+test('upload digest: one quiet burst per person, no file names, sent once', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'digest-'))
+  const db = openDatabase(join(root, 'test.db'))
+  migrate(db, join(process.cwd(), 'backend/migrations'))
+  const spaceId = randomUUID()
+  const now = new Date().toISOString()
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(spaceId, 'tok-0123456789abc', 'Barnus', now, now)
+  for (const name of ['titkos-1.jpg', 'titkos-2.jpg', 'titkos-3.jpg']) logActivity(db, { actor: 'request', name: 'Kati' }, { action: 'upload', spaceId, target: name, detail: 'Képek Barnusról' }, '1.2.3.4')
+  logActivity(db, { actor: 'owner', sessionId: 's1' }, { action: 'upload', spaceId, target: 'sajat.jpg' })
+  const sent: Array<{ subject: string; text: string; html: string }> = []
+  const send = async (mail: { subject: string; text: string; html: string }) => { sent.push(mail) }
+  // Still within the quiet period: nothing yet.
+  assert.equal(await runDigest(db, send, { quietMs: 10 * 60_000, appUrl: 'https://tarhely.example' }), 0)
+  // Later: one mail about Kati only (the owner's own upload is not news).
+  assert.equal(await runDigest(db, send, { now: Date.now() + 11 * 60_000, quietMs: 10 * 60_000, appUrl: 'https://tarhely.example' }), 1)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].subject, 'Kati 3 fájlt töltött fel')
+  assert.match(sent[0].text, /„Képek Barnusról” fájlkérő linken/)
+  assert.ok(!sent[0].html.includes('titkos') && !sent[0].text.includes('titkos'))
+  // Already sent: not again.
+  assert.equal(await runDigest(db, send, { now: Date.now() + 30 * 60_000, quietMs: 10 * 60_000, appUrl: '' }), 0)
+  // A failed send leaves it pending for the next try.
+  logActivity(db, { actor: 'request', name: null }, { action: 'upload', spaceId, target: 'x.jpg', detail: 'Képek Barnusról' }, '5.6.7.8')
+  await assert.rejects(runDigest(db, async () => { throw new Error('smtp down') }, { now: Date.now() + 11 * 60_000, quietMs: 10 * 60_000, appUrl: '' }))
+  assert.equal(await runDigest(db, send, { now: Date.now() + 12 * 60_000, quietMs: 10 * 60_000, appUrl: '' }), 1)
+  assert.equal(sent[1].subject, 'Valaki 1 fájlt töltött fel')
+  db.close()
 })

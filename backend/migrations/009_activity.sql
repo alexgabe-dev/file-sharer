@@ -17,6 +17,8 @@ CREATE TABLE activity_log (
   target_name TEXT,
   detail TEXT,
   count INTEGER NOT NULL DEFAULT 1,
-  ip TEXT
+  ip TEXT,
+  -- Set once an upload burst by someone else has been e-mailed to the owner.
+  notified_at TEXT
 );
 CREATE INDEX activity_log_at_idx ON activity_log(at);

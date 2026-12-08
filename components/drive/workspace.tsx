@@ -362,6 +362,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
 
   const onContentClick = (event: React.MouseEvent) => {
     if (marqueeDone.current) { marqueeDone.current = false; return }
+    if (longPressed.current) { longPressed.current = false; return }
     const key = keyFromEvent(event)
     if (!key) { if (event.target === event.currentTarget || (event.target as HTMLElement).dataset.surface) setSelected(new Set()); return }
     const action = (event.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action
@@ -383,6 +384,8 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const onContentDoubleClick = (event: React.MouseEvent) => { const key = keyFromEvent(event); const item = key ? resolve(key) : null; if (item) openItem(item) }
   const onContentContextMenu = (event: React.MouseEvent) => {
     event.preventDefault()
+    // A touch long press selects instead (see startLongPress); the ⋮ button has the menu.
+    if (compact && lastPointer.current !== 'mouse') return
     const key = keyFromEvent(event)
     if (!key) { if (!inTrash && nav.section === 'drive') setMenu({ at: { x: event.clientX, y: event.clientY }, entries: createEntries }); return }
     const keys = selected.has(key) ? [...selected] : [key]
@@ -569,7 +572,32 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
   const marqueeDone = useRef(false)
   const gridRef = useRef<HTMLDivElement>(null)
+  // Phone layout: a long press selects (the checkboxes then appear), like a phone's file manager.
+  const longPressed = useRef(false)
+  const lastPointer = useRef('mouse')
+  const startLongPress = (event: React.PointerEvent) => {
+    const key = keyFromEvent(event)
+    if (!key || (event.target as HTMLElement).closest('[data-action], button')) return
+    const x0 = event.clientX
+    const y0 = event.clientY
+    const cleanup = () => { window.clearTimeout(timer); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', cleanup); window.removeEventListener('pointercancel', cleanup) }
+    const move = (moved: PointerEvent) => { if (Math.hypot(moved.clientX - x0, moved.clientY - y0) > 10) cleanup() }
+    const timer = window.setTimeout(() => {
+      cleanup()
+      longPressed.current = true
+      navigator.vibrate?.(12)
+      anchorRef.current = key
+      setSelected((current) => new Set(current).add(key))
+    }, 450)
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', cleanup)
+    window.addEventListener('pointercancel', cleanup)
+  }
+
   const onContentPointerDown = (event: React.PointerEvent) => {
+    lastPointer.current = event.pointerType
+    longPressed.current = false
+    if (compact && event.button === 0) startLongPress(event)
     if (event.button !== 0 || event.pointerType !== 'mouse') return
     const origin = event.target as HTMLElement
     if (origin.closest('[data-key], button, a, input')) return
@@ -798,7 +826,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       </div>
 
       {/* Mobile create button */}
-      {!inTrash && nav.section !== 'shared' && nav.section !== 'activity' && selection.count === 0 && <button onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ at: { x: rect.right - 230, y: rect.top - 190 }, entries: createEntries }) }} aria-label="Új" className="fixed bottom-6 right-5 z-30 flex size-14 items-center justify-center rounded-full bg-[#ff5c35] text-[#1c1612] shadow-[0_12px_40px_-8px_#ff5c3580] transition active:scale-95 sm:hidden" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}><Plus className="size-6" strokeWidth={2.25} /></button>}
+      {!inTrash && nav.section !== 'shared' && nav.section !== 'activity' && <button tabIndex={selection.count > 0 ? -1 : undefined} aria-hidden={selection.count > 0 || undefined} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ at: { x: rect.right - 230, y: rect.top - 190 }, entries: createEntries }) }} aria-label="Új" data-away={selection.count > 0 || undefined} className="vz-fab fixed bottom-6 right-5 z-30 flex size-14 items-center justify-center rounded-full bg-[#ff5c35] text-[#1c1612] shadow-[0_12px_40px_-8px_#ff5c3580] sm:hidden" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}><Plus className="size-6" strokeWidth={2.25} /></button>}
     </main>
     {/* Details: docked on wide screens, sliding sheet on smaller ones */}
     {details && <aside aria-label="Részletek" className="vz-details sticky top-0 hidden h-dvh w-80 shrink-0 border-l border-[#ffffff0d] bg-[#0e1014] xl:block">{detailsPanel}</aside>}

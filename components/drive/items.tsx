@@ -20,7 +20,7 @@ const Thumb = memo(function Thumb({ file }: { file: SharedFile }) {
 })
 
 function SelectBox({ selected }: { selected: boolean }) {
-  return <span data-action="toggle" aria-hidden title={selected ? 'Kijelölés megszüntetése' : 'Kijelölés'} className={`relative flex size-5 shrink-0 items-center justify-center rounded-md border transition before:absolute before:-inset-3 before:content-[''] ${selected ? 'border-accent bg-accent text-[#1c1612]' : 'border-muted-foreground/40 bg-card/90 opacity-0 group-hover:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100'}`}>{selected && <Check className="size-3.5" strokeWidth={3} />}</span>
+  return <span data-action="toggle" aria-hidden title={selected ? 'Kijelölés megszüntetése' : 'Kijelölés'} className={`vz-check relative flex size-5 shrink-0 items-center justify-center rounded-md border transition before:absolute before:-inset-3 before:content-[''] ${selected ? 'border-accent bg-accent text-[#1c1612]' : 'border-muted-foreground/40 bg-card/90 opacity-0 group-hover:opacity-100'}`}>{selected && <Check className="size-3.5" strokeWidth={3} />}</span>
 }
 
 function MenuButton({ name }: { name: string }) {

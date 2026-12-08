@@ -10,7 +10,9 @@ export const metadata: Metadata = DRIVE_MODE
   ? {
       title: 'vizitor tárhely',
       robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false, noimageindex: true } },
-      icons: { icon: '/vizitor-icon.svg' },
+      icons: { icon: '/vizitor-icon.svg', apple: '/apple-touch-icon.png' },
+      // Added to the iPhone home screen: the vizitor icon and a short name under it.
+      other: { 'apple-mobile-web-app-title': 'tárhely' },
       referrer: 'no-referrer',
     }
   : {
