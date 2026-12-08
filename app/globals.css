@@ -264,3 +264,6 @@ html.vz .confirm-pop, html.vz .drive-menu { background: #161a20; border-color: #
 /* While a multi-selection is in progress every checkbox stays visible. */
 [data-selecting='true'] [data-action='toggle'] { opacity: 1; }
 .vz-marquee { position: fixed; z-index: 40; pointer-events: none; border: 1px solid #ff5c35; background: #ff5c351a; border-radius: 2px; }
+
+@keyframes vz-selbar-in { from { opacity: 0; scale: .96; } }
+.vz-selbar { animation: vz-selbar-in .18s cubic-bezier(.2,.8,.2,1); }
