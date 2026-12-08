@@ -19,7 +19,8 @@ export function fileExtension(name: string): string {
  * `null` when the file looks acceptable (the backend remains authoritative).
  * Files with no extension are allowed so content sniffing can decide.
  */
-export function unsupportedFileReason(name: string): string | null {
+export function unsupportedFileReason(name: string, allowAny = false): string | null {
+  if (allowAny) return null
   const ext = fileExtension(name)
   if (ext && !SUPPORTED_FILE_EXTENSIONS.has(ext)) return 'Unsupported file type'
   return null

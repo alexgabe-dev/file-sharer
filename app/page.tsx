@@ -8,12 +8,19 @@ import { MediaThumb } from '@/components/shared-files/media-thumb'
 import { MobileApp } from '@/components/shared-files/mobile-app'
 import { PasswordGate } from '@/components/shared-files/password-gate'
 import { useAuth } from '@/lib/auth/auth'
+import { DriveRoot } from '@/components/drive/drive-root'
 import { useFileSpace, useVisibleFiles } from '@/lib/files/use-file-space'
 import { downloadFile, downloadFilesZip, shareFile } from '@/lib/files/share'
 import type { FileSort, SharedFile } from '@/lib/files/types'
 import { formatSize } from '@/lib/files/utils'
 
+const DRIVE_MODE = process.env.NEXT_PUBLIC_APP_MODE === 'drive'
+
 export default function Page({ remoteToken }: { remoteToken?: string }) {
+  return DRIVE_MODE ? <DriveRoot /> : <BarnusPage remoteToken={remoteToken} />
+}
+
+function BarnusPage({ remoteToken }: { remoteToken?: string }) {
   const auth = useAuth()
   const spaceToken = remoteToken ?? process.env.NEXT_PUBLIC_SPACE_TOKEN
   // Pure mock dev preview (no backend configured) skips the password gate.

@@ -7,7 +7,7 @@ import type Database from 'better-sqlite3'
 import type { FileStorage } from '../storage/file-storage'
 import type { ProcessingQueue } from '../media/queue'
 import { ApiError } from '../errors'
-import { detectFileType, MAX_FILENAME_LENGTH } from '../security/upload'
+import { MAX_FILENAME_LENGTH, resolveMimeType } from '../security/upload'
 import { finalizeUploadedFile, quotaUsage } from './finalize'
 import { availableBytes, hasSufficientSpace } from '../ops/disk'
 import type { config } from '../config'
@@ -72,7 +72,7 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
 
     let folderInternalId: string | null = null
     if (folderId) {
-      const folderRow = db.prepare('SELECT id FROM folders WHERE public_id = ? AND space_id = ?').get(folderId, found.id) as { id: string } | undefined
+      const folderRow = db.prepare('SELECT id FROM folders WHERE public_id = ? AND space_id = ? AND deleted_at IS NULL').get(folderId, found.id) as { id: string } | undefined
       if (!folderRow) throw new ApiError(400, 'INVALID_FOLDER', 'The target folder does not exist in this space.')
       folderInternalId = folderRow.id
     }
@@ -187,7 +187,7 @@ export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSes
         await pipeline(createReadStream(storage.chunkPath(session.id, index)), createWriteStream(assemblyPath, { flags }))
       }
 
-      const mimeType = detectFileType(readFirstBytes(assemblyPath, 512))
+      const mimeType = resolveMimeType(readFirstBytes(assemblyPath, 512), session.original_name, settings.allowAnyFileType)
       if (!mimeType) throw new ApiError(400, 'INVALID_FILE_TYPE', 'This file type is not supported.')
 
       const { publicId } = finalizeUploadedFile({

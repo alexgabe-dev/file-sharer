@@ -13,15 +13,20 @@ import { cancelUpload as cancelUploadSession } from '@/lib/api/client'
 const MAX_CONCURRENT_UPLOADS = 3
 const CHUNK_CONCURRENCY = 3
 const mockRepository = new MockFileSpaceRepository()
+/** The drive (tarhely) accepts any file type; the backend still decides. */
+const ALLOW_ANY = process.env.NEXT_PUBLIC_APP_MODE === 'drive'
+const rejectReason = (name: string) => unsupportedFileReason(name, ALLOW_ANY)
 
 type PendingUpload = { item: UploadItem; file: File; record: PersistedUpload }
 
-export function useFileSpace(remoteToken?: string) {
-  const repository = useMemo(() => (remoteToken ? new HttpFileSpaceRepository(remoteToken) : mockRepository), [remoteToken])
+export function useFileSpace(remoteToken?: string, options: { drive?: boolean } = {}) {
+  const drive = Boolean(options.drive)
+  const repository = useMemo(() => (remoteToken ? new HttpFileSpaceRepository(remoteToken, { drive }) : mockRepository), [remoteToken, drive])
 
   const [files, setFiles] = useState<SharedFile[]>(() => repository.listFiles())
   const [trash, setTrash] = useState<SharedFile[]>(() => repository.listTrash())
   const [folders, setFolders] = useState<Folder[]>(() => repository.listFolders())
+  const [trashFolders, setTrashFolders] = useState<Folder[]>(() => repository.listTrashFolders?.() ?? [])
   const [queue, setQueue] = useState<UploadItem[]>([])
   const [remoteError, setRemoteError] = useState(false)
   const [remoteLoading, setRemoteLoading] = useState(Boolean(remoteToken))
@@ -36,7 +41,14 @@ export function useFileSpace(remoteToken?: string) {
     setFiles(repository.listFiles())
     setTrash(repository.listTrash())
     setFolders(repository.listFolders())
+    setTrashFolders(repository.listTrashFolders?.() ?? [])
   }, [repository])
+
+  /** Re-fetch everything (after server-side mutations such as move/rename). */
+  const reload = useCallback(async () => {
+    await repository.load()
+    refresh()
+  }, [repository, refresh])
 
   const hasProcessing = useMemo(
     () => files.some((file) => file.status === 'processing') || trash.some((file) => file.status === 'processing'),
@@ -131,7 +143,7 @@ export function useFileSpace(remoteToken?: string) {
     const entries: PendingUpload[] = []
     const rejected: UploadItem[] = []
     for (const file of files) {
-      const reason = unsupportedFileReason(file.name)
+      const reason = rejectReason(file.name)
       if (reason) {
         // Never persist unsupported files: they must not become recoverable.
         rejected.push({ id: createId('upload'), name: file.name, sizeBytes: file.size, kind: fileKindFor(file), progress: 0, status: 'failed', folderId, error: reason, retryable: false })
@@ -164,7 +176,7 @@ export function useFileSpace(remoteToken?: string) {
       return
     }
     const name = record?.name ?? (blob as File).name ?? 'file'
-    const reason = unsupportedFileReason(name)
+    const reason = rejectReason(name)
     if (reason) {
       updateItem(id, { status: 'failed', error: reason, retryable: false })
       if (record?.uploadId) void cancelUploadSession(remoteToken, record.uploadId).catch(() => {})
@@ -210,7 +222,7 @@ export function useFileSpace(remoteToken?: string) {
 
   const reselectFile = useCallback(async (id: string, file: File) => {
     if (!remoteToken) return
-    const reason = unsupportedFileReason(file.name)
+    const reason = rejectReason(file.name)
     if (reason) {
       updateItem(id, { status: 'failed', error: reason, retryable: false })
       void deleteUpload(id).catch(() => {})
@@ -259,10 +271,10 @@ export function useFileSpace(remoteToken?: string) {
       const mine = records.filter((record) => record.token === remoteToken)
       if (mine.length === 0) return
       // Drop unsupported records so they never resurrect as recoverable "paused" uploads.
-      mine.filter((record) => unsupportedFileReason(record.name)).forEach((record) => {
+      mine.filter((record) => rejectReason(record.name)).forEach((record) => {
         void deleteUpload(record.localId).catch(() => {})
       })
-      const recoverable = mine.filter((record) => !unsupportedFileReason(record.name))
+      const recoverable = mine.filter((record) => !rejectReason(record.name))
       if (recoverable.length === 0) return
       void Promise.all(recoverable.map((record) => getUploadBlob(record.localId))).then((blobs) => {
         if (!active) return
@@ -316,7 +328,7 @@ export function useFileSpace(remoteToken?: string) {
     refresh()
   }, [refresh, repository])
 
-  return { files, trash, folders, queue, addFiles, cancelUpload, retryUpload, pauseUpload, resumeUpload, reselectFile, pauseAll, resumeAll, retryFailed, cancelFailed, createFolder, moveToTrash, restore, permanentlyDelete, remoteError, remoteLoading }
+  return { reload, trashFolders, files, trash, folders, queue, addFiles, cancelUpload, retryUpload, pauseUpload, resumeUpload, reselectFile, pauseAll, resumeAll, retryFailed, cancelFailed, createFolder, moveToTrash, restore, permanentlyDelete, remoteError, remoteLoading }
 }
 
 export function useVisibleFiles(source: SharedFile[], activeFolderId: string, query: string, sort: FileSort, showingTrash: boolean) {

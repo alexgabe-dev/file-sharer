@@ -26,7 +26,7 @@ async function waitForStatus(databasePath: string, publicId: string, status: str
   throw new Error(`timed out waiting for file to reach status ${status}`)
 }
 
-type SetupOptions = { maxUploadBytes?: number; maxFilesPerSpace?: number; maxSpaceStorageBytes?: number }
+type SetupOptions = { maxUploadBytes?: number; maxFilesPerSpace?: number; maxSpaceStorageBytes?: number; allowAnyFileType?: boolean }
 
 function setup(options: SetupOptions = {}) {
   const root = mkdtempSync(join(tmpdir(), 'shared-files-'))
@@ -128,7 +128,7 @@ test('oversized upload is rejected and leaves no temp files or DB rows', async (
 })
 
 test('invalid space, folder, and file type return typed errors', async () => {
-  const { app, token } = setup()
+  const { app, token } = setup({ allowAnyFileType: false })
   await app.ready()
 
   const missing = await upload(app, 'nope', { filename: 'x.jpg', mimetype: 'image/jpeg', data: JPEG })

@@ -175,3 +175,88 @@
 @media (prefers-reduced-motion: reduce) {
   .bulk-toolbar, .selection-check.selected { animation: none; }
 }
+
+/* ---- Drive (tarhely) ------------------------------------------------------ */
+/* Off-screen rows/cards skip layout and paint entirely: thousands of items stay smooth. */
+.drive-card { content-visibility: auto; contain-intrinsic-size: auto 240px; }
+.drive-row { content-visibility: auto; contain-intrinsic-size: auto 52px; }
+.drive-item[data-selected='true'] { background: color-mix(in oklch, var(--accent) 14%, transparent); }
+.drive-item[data-drop='true'] { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in oklch, var(--accent) 10%, transparent); }
+.drive-menu { animation: drive-menu-in 120ms cubic-bezier(0.2, 0.9, 0.3, 1); transform-origin: top left; }
+@keyframes drive-menu-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .drive-menu { animation: none; } }
+
+/* ---- vizitor theme (tarhely) ------------------------------------------------
+   Mirrors vizitor.hu: near-black graphite, #ff5c35, Vizitor Sans, mono paths.
+   Scoped to html.vz so the barnus deployment keeps its own look. */
+@font-face { font-family: 'Vizitor Sans'; src: url('/fonts/vizitor-regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Vizitor Sans'; src: url('/fonts/vizitor-semibold.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+
+html.vz {
+  color-scheme: dark;
+  --background: #0c0e11;
+  --foreground: #f1f1ec;
+  --card: #111419;
+  --card-foreground: #f1f1ec;
+  --popover: #161a20;
+  --popover-foreground: #f1f1ec;
+  --primary: #ff5c35;
+  --primary-foreground: #1c1612;
+  --secondary: #161a20;
+  --secondary-foreground: #d9dee1;
+  --muted: #161a20;
+  --muted-foreground: #92969b;
+  --accent: #ff5c35;
+  --border: #ffffff17;
+  --input: #ffffff21;
+  --ring: #ff5c35;
+  --destructive: #ff5f57;
+  --radius: 0.5rem;
+  --vz-panel: #111419;
+  --vz-bar: #161a20;
+  --vz-well: #0c0e11;
+  --vz-hover: #ff5c3512;
+  --font-sans: 'Vizitor Sans', Arial, Helvetica, sans-serif;
+  font-family: 'Vizitor Sans', Arial, Helvetica, sans-serif;
+  font-feature-settings: 'cv11', 'ss01';
+  background: #0c0e11;
+}
+html.vz body { background: #0c0e11; color: #f1f1ec; -webkit-font-smoothing: antialiased; }
+html.vz ::selection { background: #ff5c35; color: #141414; }
+html.vz :focus-visible { outline: 2px solid #ff5c35; outline-offset: 2px; }
+html.vz .font-mono, .vz-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+@layer components {
+.vz-eyebrow { font-size: .6875rem; line-height: 1.5; letter-spacing: .15em; text-transform: uppercase; font-weight: 500; color: #92969b; }
+.vz-title { font-weight: 400; letter-spacing: -.055em; line-height: 1.07; }
+.vz-panel { background: #111419; border: 1px solid #ffffff1a; border-radius: 12px; box-shadow: 0 18px 50px -30px #000; }
+.vz-bar { background: #161a20; border-bottom: 1px solid #ffffff12; }
+.vz-dots { display: flex; gap: 6px; flex: none; }
+.vz-dots i { width: 10px; height: 10px; border-radius: 50%; background: #ffffff1f; }
+.vz-dots i:first-child { background: #ff5c35b3; }
+.vz-path { font: 500 .8125rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #c9d0d4; background: #0c0e11; border: 1px solid #ffffff0f; border-radius: 7px; }
+.vz-btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.5rem; padding: 0 1rem; border-radius: 4px; border: 1px solid transparent; font-size: .8125rem; font-weight: 500; transition: transform .2s, background .2s, box-shadow .2s, border-color .2s, color .2s; }
+.vz-btn-orange { background: #ff5c35; color: #1c1612; box-shadow: inset 0 1px 0 #ffffff38, 0 6px 30px #ff5c350b; }
+.vz-btn-orange:hover { background: #ff744f; box-shadow: 0 8px 35px #ff5c3516; transform: translateY(-1px); }
+.vz-btn-ghost { border-color: #ffffff38; color: #e4e7e9; }
+.vz-btn-ghost:hover { background: #ff5c35; border-color: #ff5c35; color: #151515; }
+.vz-nav-item { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 2.375rem; padding: 0 .75rem; border-radius: 6px; font-size: .875rem; color: #a8aeb2; transition: background .15s, color .15s; }
+.vz-nav-item:hover { background: #ffffff08; color: #f1f1ec; }
+.vz-nav-item[aria-current='page'] { background: #ff5c3517; color: #ff8a6b; }
+.vz-nav-item[aria-current='page'] svg { color: #ff5c35; }
+}
+html.vz .drive-item:hover { background: var(--vz-hover); }
+html.vz .drive-item[data-selected='true'] { background: #ff5c351f; border-color: #ff5c3566; }
+html.vz .confirm-pop, html.vz .drive-menu { background: #161a20; border-color: #ffffff1a; }
+
+/* File glyph: the same document + extension tag used on vizitor.hu/adatok. */
+@layer components {
+.vz-file { position: relative; display: inline-block; flex: none; }
+.vz-file svg { display: block; width: 100%; height: 100%; }
+.vz-file path { fill: #1c2128; stroke: #ffffff2e; stroke-width: 1.2; }
+.vz-file .vz-fold { fill: none; }
+.vz-file b { position: absolute; left: 6%; bottom: 18%; max-width: 92%; overflow: hidden; padding: 1px 3px; border-radius: 3px; font: 700 .5rem/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .04em; color: #0c0e11; background: #9aa4aa; white-space: nowrap; }
+.vz-file.vz-lg b { font-size: .6875rem; padding: 2px 5px; }
+.vz-folder path { fill: #ff5c35; opacity: .55; }
+.vz-folder .vz-folder-tab { opacity: 1; }
+}

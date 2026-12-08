@@ -28,6 +28,7 @@ export class MockFileSpaceRepository implements FileSpaceRepository {
   listFiles = () => [...this.files]
   listTrash = () => [...this.trash]
   listFolders = () => [...this.folders]
+  listTrashFolders = (): Folder[] => []
 
   createFolder = (name: string) => {
     const folder: Folder = { id: `folder-${crypto.randomUUID()}`, name, tone: 'bg-[#e9e6ef]' }

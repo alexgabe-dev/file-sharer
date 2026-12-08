@@ -60,3 +60,40 @@ export function detectFileType(buffer: Buffer): string | null {
 
   return null
 }
+
+/**
+ * Display MIME types inferred from the extension for files whose content does
+ * not match a sniffed media type. Deliberately never image/* or video/*: those
+ * are only assigned by content sniffing, since they are thumbnailed and may be
+ * rendered inline. Everything here is always served as an attachment.
+ */
+const EXTENSION_MIME_TYPES: Record<string, string> = {
+  txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', tsv: 'text/tab-separated-values', json: 'application/json', xml: 'application/xml', log: 'text/plain',
+  rtf: 'application/rtf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation',
+  pages: 'application/vnd.apple.pages', numbers: 'application/vnd.apple.numbers', key: 'application/vnd.apple.keynote',
+  zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed', tar: 'application/x-tar', gz: 'application/gzip',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', aac: 'audio/aac',
+  epub: 'application/epub+zip', ai: 'application/postscript', eps: 'application/postscript',
+  sketch: 'application/octet-stream', fig: 'application/octet-stream', dmg: 'application/x-apple-diskimage', iso: 'application/x-iso9660-image',
+}
+
+function extensionOf(name: string) {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+/**
+ * Resolve the stored MIME type. Sniffed media types win. With `allowAny`, any
+ * other content is accepted and labelled by extension (or octet-stream); it is
+ * never rendered inline. Returns `null` when the type must be rejected.
+ */
+export function resolveMimeType(head: Buffer, filename: string, allowAny: boolean): string | null {
+  const sniffed = detectFileType(head)
+  if (sniffed) return sniffed
+  if (!allowAny) return null
+  const byExtension = EXTENSION_MIME_TYPES[extensionOf(filename)]
+  return byExtension && !byExtension.startsWith('image/') && !byExtension.startsWith('video/') ? byExtension : 'application/octet-stream'
+}
