@@ -785,7 +785,8 @@ function Skeleton({ view }: { view: 'grid' | 'list' }) {
 function EmptyState({ section, searching, onUpload, onNewFolder }: { section: Section; searching: boolean; onUpload: () => void; onNewFolder: () => void }) {
   const title = searching ? 'Nincs találat' : section === 'trash' ? 'A kuka üres' : section === 'starred' ? 'Nincs csillagozott elem' : section === 'recent' ? 'Még nincs fájl' : 'Üres mappa'
   return <div data-surface="true" className="flex min-h-[46vh] flex-col items-center justify-center px-6 py-16 text-center">
-    <div className="relative" aria-hidden><FolderGlyph className="h-16 w-20 opacity-70" /><span className="absolute -bottom-2 -right-4"><FileGlyph name="uj.pdf" size="md" /></span></div>
+    {/* One quiet icon per situation, nothing that looks like real content. */}
+    {searching ? <Search className="size-12 text-[#5c656c]" strokeWidth={1.25} aria-hidden /> : section === 'trash' ? <Trash2 className="size-12 text-[#5c656c]" strokeWidth={1.25} aria-hidden /> : section === 'starred' ? <Star className="size-12 text-[#5c656c]" strokeWidth={1.25} aria-hidden /> : <FolderGlyph className="h-16 w-20 opacity-50" />}
     <h2 className="vz-title mt-8 text-[1.75rem]">{title}</h2>
     {section === 'drive' && !searching && <div className="mt-7 flex flex-wrap justify-center gap-2"><button onClick={onUpload} className="vz-btn vz-btn-orange"><Upload className="size-4" /> Fájlok feltöltése</button><button onClick={onNewFolder} className="vz-btn vz-btn-ghost"><FolderPlus className="size-4" /> Új mappa</button></div>}
   </div>
