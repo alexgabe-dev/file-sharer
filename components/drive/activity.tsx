@@ -40,7 +40,9 @@ function describe(entry: ActivityEntry): { title: string; note?: string; icon: t
     case 'logout': return { title: 'Kijelentkezés', icon: LogOut }
     case 'session_revoked': return { title: many ? `${entry.count} eszköz kijelentkeztetve` : 'Egy eszköz kijelentkeztetve', icon: LogOut }
     case 'upload': return { title: many ? `${entry.count.toLocaleString('hu-HU')} fájl feltöltve` : `Feltöltve: ${quote(entry.target)}`, note: entry.detail ? `a ${quote(entry.detail)} fájlkérő linken` : many && entry.target ? `utoljára: ${entry.target}` : undefined, icon: Upload }
-    case 'folder_create': return { title: `Új mappa: ${quote(entry.target)}`, note: entry.detail ? `ebben: ${entry.detail}` : undefined, icon: FolderPlus }
+    case 'folder_create': return many
+      ? { title: `${entry.count.toLocaleString('hu-HU')} új mappa`, note: [entry.target ? `köztük: ${quote(entry.target)}` : null, entry.detail ? `ebben: ${entry.detail}` : null].filter(Boolean).join(' · ') || undefined, icon: FolderPlus }
+      : { title: `Új mappa: ${quote(entry.target)}`, note: entry.detail ? `ebben: ${entry.detail}` : undefined, icon: FolderPlus }
     case 'rename': return { title: `Átnevezve: ${quote(entry.target)}`, note: entry.detail ? `korábban: ${entry.detail}` : undefined, icon: Pencil }
     case 'move': return { title: many ? `${items(entry.count)} áthelyezve` : `Áthelyezve: ${quote(entry.target)}`, note: entry.target === null ? undefined : `ide: ${entry.detail ?? 'a legfelső szintre'}`, icon: ArrowRightLeft }
     case 'trash': return { title: many ? `${items(entry.count)} a kukába` : `Kukába: ${quote(entry.target)}`, icon: Trash2 }

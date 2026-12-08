@@ -68,7 +68,10 @@ test('activity log: bursts merge, locked vaults stay quiet, owner only', async (
   for (let i = 0; i < 2; i += 1) assert.equal((await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { password: 'rossz' }, headers: { origin: ORIGIN, 'user-agent': 'curl/8' } })).statusCode, 401)
   await upload(app, owner.headers, DRIVE, { filename: 'a.jpg', mimetype: 'image/jpeg', data: JPEG })
   await upload(app, owner.headers, DRIVE, { filename: 'b.jpg', mimetype: 'image/jpeg', data: JPEG })
-  assert.equal((await owner.call('POST', `/api/v1/spaces/${DRIVE}/folders`, { name: 'Nyár' })).statusCode, 201)
+  // A folder upload: a tree of folders with different parents becomes one row, named after its top.
+  const top = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/folders`, { name: 'Nyár' })).json().folder.id as string
+  const sub = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/folders`, { name: 'Képek', parentId: top })).json().folder.id as string
+  assert.equal((await owner.call('POST', `/api/v1/spaces/${DRIVE}/folders`, { name: 'Strand', parentId: sub })).statusCode, 201)
   // Something inside the Barnus vault while it is open, then lock it again.
   assert.equal((await owner.call('POST', `/api/v1/spaces/${VAULT}/unlock`, { password: 'barnus-pass' })).statusCode, 200)
   assert.equal((await owner.call('POST', `/api/v1/spaces/${VAULT}/folders`, { name: 'Titkos mappa' })).statusCode, 201)
@@ -83,7 +86,10 @@ test('activity log: bursts merge, locked vaults stay quiet, owner only', async (
   assert.equal(upload1?.count, 2)
   assert.equal(upload1?.target, 'b.jpg')
   assert.equal(entries.find((entry) => entry.action === 'login_failed')?.count, 2)
-  assert.ok(entries.some((entry) => entry.action === 'folder_create' && entry.target === 'Nyár'))
+  const folders = entries.filter((entry) => entry.action === 'folder_create' && !entry.space?.locked)
+  assert.equal(folders.length, 1)
+  assert.equal(folders[0].target, 'Nyár')
+  assert.equal(folders[0].count, 3)
   const hidden = entries.find((entry) => entry.action === 'folder_create' && entry.space?.locked)
   assert.ok(hidden, 'vault folder entry listed')
   assert.equal(hidden?.target, null)
