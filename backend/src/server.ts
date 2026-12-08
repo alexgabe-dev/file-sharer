@@ -195,7 +195,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   authSessionInterval.unref()
   app.addHook('onClose', () => clearInterval(authSessionInterval))
 
-  // E-mail digest of uploads by others; off unless SMTP and a recipient are configured.
+  // E-mail digest of uploads by others (Resend); off unless a key and a recipient are configured.
   if (settings.resendApiKey && settings.notifyEmailTo) {
     const send = resendSender(settings.resendApiKey, settings.resendFromEmail, settings.notifyEmailTo)
     const appUrl = settings.publicAppUrl || settings.frontendOrigins.find((origin) => origin.includes('tarhely')) || settings.frontendOrigins[0] || ''
