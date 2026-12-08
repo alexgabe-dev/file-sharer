@@ -74,3 +74,17 @@ export type PublicRequest = { title: string; message: string | null; imagesOnly:
 const requestBase = (requestToken: string) => `/api/v1/public/requests/${encodeURIComponent(requestToken)}`
 export const getPublicRequest = (requestToken: string) => apiGet<PublicRequest>(requestBase(requestToken))
 export const unlockPublicRequest = (requestToken: string, password: string) => apiJson<{ unlocked: boolean }>(`${requestBase(requestToken)}/unlock`, { body: { password } })
+
+// ---- Activity log and signed-in devices (owner) ------------------------------------
+export type Device = { browser: string; os: string; mobile: boolean }
+export type ActivityEntry = {
+  id: number; at: string; startedAt: string; actor: 'owner' | 'member' | 'request' | 'anonymous'; actorName: string | null
+  action: string; target: string | null; detail: string | null; count: number
+  space: { name: string | null; kind: string | null; token: string | null; locked: boolean } | null
+  device: Device | null; ip: string | null; current: boolean
+}
+export type SessionInfo = { id: string; createdAt: string; lastSeenAt: string; role: 'owner' | 'member'; device: Device | null; ip: string | null; current: boolean }
+export const listActivity = (before?: number) => apiGet<{ entries: ActivityEntry[]; nextBefore: number | null }>(`/api/v1/activity${before ? `?before=${before}` : ''}`)
+export const listSessions = () => apiGet<SessionInfo[]>('/api/v1/auth/sessions')
+export const revokeSession = (id: string) => apiDelete<{ revoked: boolean }>(`/api/v1/auth/sessions/${encodeURIComponent(id)}`)
+export const revokeOtherSessions = () => apiJson<{ revoked: number }>('/api/v1/auth/sessions/revoke-others', { body: {} })

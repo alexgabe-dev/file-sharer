@@ -23,9 +23,11 @@ export function newCsrfToken(): string {
   return randomBytes(32).toString('base64url')
 }
 
-export function createSession(db: Database.Database, tokenHash: string, expiresAt: string, now: string, scope: 'owner' | 'legacy' = 'legacy') {
-  db.prepare('INSERT INTO access_sessions (id, token_hash, created_at, expires_at, last_seen_at, scope) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(randomBytes(16).toString('hex'), tokenHash, now, expiresAt, now, scope)
+export function createSession(db: Database.Database, tokenHash: string, expiresAt: string, now: string, scope: 'owner' | 'legacy' = 'legacy', device: { userAgent?: string | null; ip?: string | null } = {}) {
+  const id = randomBytes(16).toString('hex')
+  db.prepare('INSERT INTO access_sessions (id, token_hash, created_at, expires_at, last_seen_at, scope, user_agent, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(id, tokenHash, now, expiresAt, now, scope, device.userAgent?.slice(0, 400) ?? null, device.ip ?? null)
+  return id
 }
 
 export function findSessionByHash(db: Database.Database, tokenHash: string): SessionRow | undefined {

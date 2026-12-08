@@ -17,6 +17,7 @@ const MESSAGES: Record<string, string> = {
   CSRF_MISMATCH: 'Lejárt a munkamenet. Töltsd újra az oldalt.',
   SPACE_LOCKED: 'A mappa le van zárva.',
   FORBIDDEN: 'Ehhez nincs jogosultságod.',
+  SESSION_NOT_FOUND: 'Ez az eszköz már ki van jelentkeztetve.',
   SHARE_NOT_FOUND: 'A link már nem létezik.',
   REQUEST_NOT_FOUND: 'A link lejárt vagy nem létezik.',
   IMAGES_ONLY: 'Ide csak képek és videók tölthetők fel.',

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronDown, Clock, HardDrive, Link2, Lock, LogOut, Pause, Play, Plus, RotateCcw, Settings2, Star, Trash2, Unlock, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, LogOut, Pause, Play, Plus, RotateCcw, Settings2, Star, Trash2, Unlock, X } from 'lucide-react'
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
@@ -11,13 +11,14 @@ export function Logo({ className = 'h-[22px]' }: { className?: string }) {
   return <img src="/vizitor-logo-orange.svg" alt="vizitor" width={70} height={22} className={`${className} w-auto select-none`} draggable={false} />
 }
 
-export type Section = 'drive' | 'starred' | 'recent' | 'shared' | 'trash'
+export type Section = 'drive' | 'starred' | 'recent' | 'shared' | 'activity' | 'trash'
 
 const sections: Array<{ id: Section; label: string; icon: typeof HardDrive; ownerOnly?: boolean }> = [
   { id: 'drive', label: 'Saját meghajtó', icon: HardDrive },
   { id: 'recent', label: 'Legutóbbiak', icon: Clock },
   { id: 'starred', label: 'Csillagozott', icon: Star },
   { id: 'shared', label: 'Megosztott linkek', icon: Link2, ownerOnly: true },
+  { id: 'activity', label: 'Napló', icon: History, ownerOnly: true },
   { id: 'trash', label: 'Kuka', icon: Trash2 },
 ]
 
@@ -62,7 +63,8 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
         <div className="mt-2.5 h-[3px] overflow-hidden rounded-full bg-[#ffffff12]"><div className="h-full rounded-full bg-[#ff5c35] transition-[width] duration-700" style={{ width: `${Math.max(percent, meter.fill > 0 ? 1.5 : 0)}%` }} /></div>
         <p className="mt-2 text-xs text-[#7d878e]">{meter.free !== null
           ? <><span className="text-[#c9d0d4]">{formatBytes(meter.used)}</span> használva · {formatBytes(meter.free)} szabad</>
-          : <><span className="text-[#c9d0d4]">{formatBytes(meter.used)}</span> / {formatBytes(meter.capacity)}</>} · {meter.files.toLocaleString('hu-HU')} fájl</p>
+          : <><span className="text-[#c9d0d4]">{formatBytes(meter.used)}</span> / {formatBytes(meter.capacity)}</>}</p>
+        <p className="mt-0.5 text-xs text-[#6b747b]">{meter.files.toLocaleString('hu-HU')} fájl</p>
       </div>}
       <button onClick={onLogout} className="flex items-center gap-2 text-xs text-[#7d878e] transition hover:text-[#ff5c35]"><LogOut className="size-3.5" /> Kijelentkezés</button>
     </div>
