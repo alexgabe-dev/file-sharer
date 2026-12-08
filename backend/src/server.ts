@@ -12,10 +12,11 @@ import { openDatabase } from './db/database'
 import { migrate } from './db/migrate'
 import { FileStorage } from './storage/file-storage'
 import { ApiError } from './errors'
-import { MAX_FILENAME_LENGTH, resolveMimeType } from './security/upload'
+import { MAX_FILENAME_LENGTH, SNIFF_BYTES, resolveMimeType } from './security/upload'
 import { createRateLimiter } from './rate-limit'
 import { MediaProcessor } from './media/processor'
 import { ProcessingQueue } from './media/queue'
+import { reclassifyMedia } from './media/reclassify'
 import { finalizeUploadedFile } from './uploads/finalize'
 import { registerUploadSessionRoutes, cleanupUploadSessions } from './uploads/sessions'
 import { validateConfig } from './config-validation'
@@ -215,7 +216,9 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     app.addHook('onClose', () => clearInterval(digestInterval))
   }
 
-  // Requeue media jobs interrupted by a previous shutdown/restart.
+  // Relabel media stored as generic files by older versions, then requeue
+  // media jobs interrupted by a previous shutdown/restart.
+  reclassifyMedia(db, storage)
   for (const id of mediaProcessor.findReconcileableIds()) processingQueue.enqueue(id)
 
   app.setErrorHandler((error, _request, reply) => {
@@ -516,6 +519,14 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     return sendThumbnail(reply, storage, row.thumbnail_storage_key)
   })
 
+  app.get('/api/v1/spaces/:token/files/:publicFileId/preview', async (request, reply) => {
+    const { token, publicFileId } = request.params as { token: string; publicFileId: string }
+    const found = requireSpace(token)
+    const row = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ? AND f.deleted_at IS NULL`).get(found.id, publicFileId) as FileRow | undefined
+    if (!row) throw new ApiError(404, 'FILE_NOT_FOUND', 'This file does not exist.')
+    return sendThumbnail(reply, storage, row.preview_storage_key)
+  })
+
   app.post('/api/v1/spaces/:token/files', async (request, reply) => {
     const found = requireSpace((request.params as { token: string }).token)
     if (!request.isMultipart()) throw new ApiError(400, 'INVALID_REQUEST', 'Uploads must use multipart/form-data.')
@@ -566,8 +577,8 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
               callback(new ApiError(413, 'FILE_TOO_LARGE', 'This file exceeds the upload limit.'))
               return
             }
-            if (sniffed < 512) {
-              const take = chunk.subarray(0, Math.min(512 - sniffed, chunk.length))
+            if (sniffed < SNIFF_BYTES) {
+              const take = chunk.subarray(0, Math.min(SNIFF_BYTES - sniffed, chunk.length))
               sniff.push(Buffer.from(take))
               sniffed += take.length
             }

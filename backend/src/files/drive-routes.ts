@@ -318,9 +318,10 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     return { files: restored.map(fileResponse), folders: folderIds.length }
   })
 
-  const purgeFile = (row: { id: string; storage_key: string; thumbnail_storage_key: string | null }) => {
+  const purgeFile = (row: { id: string; storage_key: string; thumbnail_storage_key: string | null; preview_storage_key?: string | null }) => {
     try {
       if (row.thumbnail_storage_key) storage.remove(row.thumbnail_storage_key)
+      if (row.preview_storage_key) storage.remove(row.preview_storage_key)
       storage.remove(row.storage_key)
     } catch {
       throw new ApiError(500, 'STORAGE_ERROR', 'The file could not be fully removed. Please try again.')
@@ -353,7 +354,7 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
       if (!folder.deleted_at) throw new ApiError(409, 'NOT_IN_TRASH', 'Only folders in Trash can be permanently deleted.')
       const subtree = folderSubtreeIds(db, folder.id)
       for (const part of chunked(subtree)) {
-        const rows = db.prepare(`SELECT id, storage_key, thumbnail_storage_key FROM files WHERE folder_id IN (${part.map(() => '?').join(',')})`).all(...part) as Array<{ id: string; storage_key: string; thumbnail_storage_key: string | null }>
+        const rows = db.prepare(`SELECT id, storage_key, thumbnail_storage_key, preview_storage_key FROM files WHERE folder_id IN (${part.map(() => '?').join(',')})`).all(...part) as Array<{ id: string; storage_key: string; thumbnail_storage_key: string | null; preview_storage_key: string | null }>
         for (const row of rows) { purgeFile(row); deleted++ }
       }
       db.prepare('DELETE FROM folders WHERE id = ?').run(folder.id) // children cascade

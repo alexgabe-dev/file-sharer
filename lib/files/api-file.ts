@@ -1,4 +1,5 @@
-import { contentUrl, downloadUrl, thumbnailUrl } from '@/lib/api/client'
+import { contentUrl, downloadUrl, previewUrl, thumbnailUrl } from '@/lib/api/client'
+import { mediaSrc } from './media-src'
 import type { ApiFile } from '@/lib/api/types'
 import type { SharedFile } from './types'
 
@@ -13,7 +14,7 @@ export function apiFileToShared(token: string, file: ApiFile): SharedFile {
     sizeBytes: file.sizeBytes,
     uploadedLabel: new Date(file.uploadedAt).toLocaleDateString(),
     uploadedAt: Date.parse(file.uploadedAt),
-    src: fileKind === 'document' ? undefined : contentUrl(token, file.id),
+    src: mediaSrc(file.mimeType, file, { content: contentUrl(token, file.id), preview: previewUrl(token, file.id), thumbnail: thumbnailUrl(token, file.id) }),
     thumbnailUrl: file.hasThumbnail ? thumbnailUrl(token, file.id) : undefined,
     downloadUrl: downloadUrl(token, file.id),
     status: file.status,

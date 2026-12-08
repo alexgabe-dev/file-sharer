@@ -4,10 +4,11 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'r
 import { useParams } from 'next/navigation'
 import { Download } from 'lucide-react'
 import { ApiError } from '@/lib/api/client'
-import { getPublicShare, publicContentUrl, publicThumbnailUrl, publicZipUrl, unlockPublicShare, type PublicShare, type PublicShareFile } from '@/lib/drive/api'
+import { getPublicShare, publicContentUrl, publicPreviewUrl, publicThumbnailUrl, publicZipUrl, unlockPublicShare, type PublicShare, type PublicShareFile } from '@/lib/drive/api'
 import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive/format'
 import type { Folder, SharedFile } from '@/lib/files/types'
 import { downloadFile } from '@/lib/files/share'
+import { mediaSrc } from '@/lib/files/media-src'
 import { FileViewer } from '@/components/shared-files/viewer'
 import { Logo } from '@/components/drive/chrome'
 import { PasswordScreen } from '@/components/drive/drive-root'
@@ -22,7 +23,7 @@ function toShared(token: string, file: PublicShareFile, allowDownload: boolean):
     id: file.id, name: file.name, kind, sizeBytes: file.sizeBytes, status: file.status, color: 'bg-secondary', mimeType: file.mimeType,
     uploadedAt: Date.parse(file.uploadedAt), uploadedLabel: '', updatedAt: Date.parse(file.updatedAt ?? file.uploadedAt), folderId: file.folderId ?? 'all',
     // Without download rights the original image is not served: show the (large) thumbnail instead.
-    src: kind === 'video' ? publicContentUrl(token, file.id) : kind === 'image' ? (allowDownload ? publicContentUrl(token, file.id) : file.hasThumbnail ? publicThumbnailUrl(token, file.id) : undefined) : undefined,
+    src: mediaSrc(file.mimeType, { hasThumbnail: file.hasThumbnail, hasPreview: allowDownload && file.hasPreview }, { content: publicContentUrl(token, file.id), preview: publicPreviewUrl(token, file.id), thumbnail: publicThumbnailUrl(token, file.id) }, allowDownload),
     thumbnailUrl: file.hasThumbnail ? publicThumbnailUrl(token, file.id) : undefined,
     downloadUrl: allowDownload ? publicContentUrl(token, file.id, true) : undefined,
     width: file.width ?? undefined, height: file.height ?? undefined, durationSeconds: file.durationSeconds ?? undefined,

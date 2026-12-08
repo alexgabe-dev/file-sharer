@@ -1,10 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { ArrowLeft, Link2, ChevronLeft, ChevronRight, Download, FileText, X } from 'lucide-react'
+import { ArrowLeft, Link2, ChevronLeft, ChevronRight, Download, FileText, Music, X } from 'lucide-react'
 import type { SharedFile } from '@/lib/files/types'
 import { formatSize } from '@/lib/files/utils'
 import { previewKind } from '@/lib/files/preview'
+import { isAudio } from '@/lib/files/media-src'
 import { DocumentPreview } from './document-preview'
 
 const SWIPE_THRESHOLD = 60
@@ -159,7 +160,7 @@ export function FileViewer({ file, onClose, onShare, onDownload, onPrevious, onN
       {hasPrevious && <button type="button" aria-label={labels.previous} title={labels.previous} onClick={onPrevious} className="absolute left-3 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-primary-foreground/10 text-primary-foreground/75 backdrop-blur-sm transition hover:bg-primary-foreground/20 hover:text-primary-foreground active:scale-95 sm:left-5"><ChevronLeft className="size-5" /></button>}
       {hasNext && <button type="button" aria-label={labels.next} title={labels.next} onClick={onNext} className="absolute right-3 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-primary-foreground/10 text-primary-foreground/75 backdrop-blur-sm transition hover:bg-primary-foreground/20 hover:text-primary-foreground active:scale-95 sm:right-5"><ChevronRight className="size-5" /></button>}
       <div className="flex h-full w-full items-center justify-center will-change-transform" style={{ transform: `translate3d(${dragX}px, 0, 0)`, transition }}>
-        {file.src && !failed ? file.kind === 'video' ? <video key={file.id} src={file.src} controls poster={file.thumbnailUrl} onError={() => setFailed(true)} className="max-h-full max-w-full rounded-lg" /> : <img key={file.id} src={file.src} alt={file.name} onError={() => setFailed(true)} className="max-h-full max-w-full rounded-lg object-contain" /> : <div className="flex flex-col items-center gap-4 text-center"><FileText className="size-16 stroke-[1.2] text-primary-foreground/60" /><div><p className="font-medium">{file.name}</p><p className="mt-1 text-sm text-primary-foreground/60">{failed ? labels.unavailable : (meta ?? `${formatSize(file.sizeBytes)} · ${file.uploadedLabel}`)}</p></div>{!hideDownload && <button onClick={onDownload} className="mt-1 inline-flex items-center gap-2 rounded-lg bg-primary-foreground/10 px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary-foreground/20"><Download className="size-4" /> {labels.download}</button>}</div>}
+        {file.src && !failed && isAudio(file.mimeType) ? <div key={file.id} className="flex w-full max-w-md flex-col items-center gap-5 text-center"><span className="flex size-24 items-center justify-center rounded-2xl bg-primary-foreground/10"><Music className="size-10 stroke-[1.4] text-primary-foreground/70" /></span><p className="max-w-full truncate font-medium">{file.name}</p><audio src={file.src} controls autoPlay={false} preload="metadata" onError={() => setFailed(true)} className="w-full" /></div> : file.src && !failed ? file.kind === 'video' ? <video key={file.id} src={file.src} controls poster={file.thumbnailUrl} onError={() => setFailed(true)} className="max-h-full max-w-full rounded-lg" /> : <img key={file.id} src={file.src} alt={file.name} onError={() => setFailed(true)} className="max-h-full max-w-full rounded-lg object-contain" /> : <div className="flex flex-col items-center gap-4 text-center"><FileText className="size-16 stroke-[1.2] text-primary-foreground/60" /><div><p className="font-medium">{file.name}</p><p className="mt-1 text-sm text-primary-foreground/60">{failed ? labels.unavailable : (meta ?? `${formatSize(file.sizeBytes)} · ${file.uploadedLabel}`)}</p></div>{!hideDownload && <button onClick={onDownload} className="mt-1 inline-flex items-center gap-2 rounded-lg bg-primary-foreground/10 px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary-foreground/20"><Download className="size-4" /> {labels.download}</button>}</div>}
       </div>
     </div>}
   </div>

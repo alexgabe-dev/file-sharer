@@ -9,12 +9,13 @@ const db = openDatabase(config.databasePath)
 migrate(db, join(process.cwd(), 'backend/migrations'))
 const storage = new FileStorage(config.storageRoot)
 
-type Row = { public_id: string; original_name: string; storage_key: string; thumbnail_storage_key: string | null; mime_type: string; status: string; processing_attempts: number }
+type Row = { public_id: string; original_name: string; storage_key: string; thumbnail_storage_key: string | null; preview_storage_key: string | null; mime_type: string; status: string; processing_attempts: number }
 
-const rows = db.prepare('SELECT public_id, original_name, storage_key, thumbnail_storage_key, mime_type, status, processing_attempts FROM files').all() as Row[]
+const rows = db.prepare('SELECT public_id, original_name, storage_key, thumbnail_storage_key, preview_storage_key, mime_type, status, processing_attempts FROM files').all() as Row[]
 const objectKeys = new Set(storage.listKeys('objects'))
 const thumbKeys = new Set(storage.listKeys('thumbs'))
-const referencedThumbs = new Set(rows.filter((row) => row.thumbnail_storage_key).map((row) => row.thumbnail_storage_key))
+// Large previews live next to thumbnails under thumbs/, so both count as referenced.
+const referencedThumbs = new Set(rows.flatMap((row) => [row.thumbnail_storage_key, row.preview_storage_key]).filter(Boolean))
 
 const report = (line: string) => console.log(line)
 

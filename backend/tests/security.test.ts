@@ -34,6 +34,27 @@ test('signature detection identifies supported file families', () => {
   assert.equal(detectFileType(Buffer.from('hello world')), null)
 })
 
+test('signature detection recognises SVG, TIFF, BMP, ICO, AVIF and AVI', () => {
+  assert.equal(detectFileType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>')), 'image/svg+xml')
+  assert.equal(detectFileType(Buffer.from('\uFEFF<?xml version="1.0"?>\n<!-- Generator: Adobe Illustrator -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd" [ <!ENTITY a "b"> ]>\n<svg width="1">')), 'image/svg+xml')
+  assert.equal(detectFileType(Buffer.from('<html><svg></svg></html>')), null)
+  assert.equal(detectFileType(Buffer.from('notes about <svg> tags')), null)
+  assert.equal(detectFileType(Buffer.from([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0])), 'image/tiff')
+  assert.equal(detectFileType(Buffer.from([0x4d, 0x4d, 0x00, 0x2a, 0, 0, 0, 8])), 'image/tiff')
+  const bmp = Buffer.alloc(54); bmp.write('BM', 0, 'latin1'); bmp.writeUInt32LE(40, 14)
+  assert.equal(detectFileType(bmp), 'image/bmp')
+  const notBmp = Buffer.alloc(54); notBmp.write('BMW engine notes', 0, 'latin1')
+  assert.equal(detectFileType(notBmp), null)
+  const ico = Buffer.alloc(22); ico[2] = 1; ico[4] = 1
+  assert.equal(detectFileType(ico), 'image/x-icon')
+  assert.equal(detectFileType(Buffer.from('\u0000\u0000\u0000\u001cftypavif')), 'image/avif')
+  assert.equal(detectFileType(Buffer.from('RIFF\u0000\u0000\u0000\u0000AVI LIST')), 'video/x-msvideo')
+  assert.equal(canPreviewInline('image/bmp'), true)
+  assert.equal(canPreviewInline('video/quicktime'), true)
+  assert.equal(canPreviewInline('audio/mpeg'), true)
+  assert.equal(canPreviewInline('image/tiff'), false)
+})
+
 test('API enforces token, ownership, CORS, and byte ranges', async () => {
   const root = mkdtempSync(join(tmpdir(), 'shared-files-'))
   const databasePath = join(root, 'test.db')

@@ -1,5 +1,7 @@
 'use client'
 
+import { TextThumb } from '@/components/shared-files/text-thumb'
+import { previewKind } from '@/lib/files/preview'
 import { memo, useState } from 'react'
 import { Check, MoreVertical, Play, Star } from 'lucide-react'
 import type { Folder, SharedFile } from '@/lib/files/types'
@@ -14,9 +16,13 @@ const Thumb = memo(function Thumb({ file }: { file: SharedFile }) {
   const [failed, setFailed] = useState(false)
   if (file.status === 'processing') return <div className="flex size-full items-center justify-center"><span className="size-8 animate-pulse rounded-full bg-muted-foreground/15" /></div>
   if (file.thumbnailUrl && !failed && file.kind !== 'document') {
-    return <img src={file.thumbnailUrl} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} className="size-full object-cover" />
+    // Vector art and icons are usually transparent with empty margins: show them whole, not cropped.
+    const contain = /^image\/(svg\+xml|x-icon)$/.test(file.mimeType ?? '')
+    return <img src={file.thumbnailUrl} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} className={contain ? 'size-full bg-[#0c0e11] object-contain p-4' : 'size-full object-cover'} />
   }
-  return <div className="flex size-full items-center justify-center bg-[#0c0e11]"><FileGlyph name={file.name} mimeType={file.mimeType} size="lg" /></div>
+  const glyph = <div className="flex size-full items-center justify-center bg-[#0c0e11]"><FileGlyph name={file.name} mimeType={file.mimeType} size="lg" /></div>
+  if (file.kind === 'document' && file.downloadUrl && file.sizeBytes > 0 && previewKind(file) === 'text') return <TextThumb url={file.downloadUrl} fallback={glyph} />
+  return glyph
 })
 
 function SelectBox({ selected }: { selected: boolean }) {

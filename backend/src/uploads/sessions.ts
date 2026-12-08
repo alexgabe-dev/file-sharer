@@ -7,7 +7,7 @@ import type Database from 'better-sqlite3'
 import type { FileStorage } from '../storage/file-storage'
 import type { ProcessingQueue } from '../media/queue'
 import { ApiError } from '../errors'
-import { MAX_FILENAME_LENGTH, resolveMimeType } from '../security/upload'
+import { MAX_FILENAME_LENGTH, SNIFF_BYTES, resolveMimeType } from '../security/upload'
 import { finalizeUploadedFile, quotaUsage } from './finalize'
 import { availableBytes, hasSufficientSpace } from '../ops/disk'
 import type { config } from '../config'
@@ -218,7 +218,7 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
         await pipeline(createReadStream(storage.chunkPath(session.id, index)), createWriteStream(assemblyPath, { flags }))
       }
 
-      const mimeType = resolveMimeType(readFirstBytes(assemblyPath, 512), session.original_name, settings.allowAnyFileType && !found.imagesOnly)
+      const mimeType = resolveMimeType(readFirstBytes(assemblyPath, SNIFF_BYTES), session.original_name, settings.allowAnyFileType && !found.imagesOnly)
       if (!mimeType) throw new ApiError(400, 'INVALID_FILE_TYPE', 'This file type is not supported.')
       if (found.imagesOnly && !isMedia(mimeType)) throw new ApiError(400, 'IMAGES_ONLY', 'Only photos and videos can be uploaded here.')
 
