@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, LogOut, Pause, Play, Plus, RotateCcw, CircleX, Settings2, Star, Trash2, Unlock, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, Loader2, LogOut, Pause, Play, Plus, RotateCcw, CircleX, Settings2, Star, Trash2, Unlock, X } from 'lucide-react'
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
@@ -73,10 +73,10 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
 
 // ---- Upload panel (bottom-right, collapsible) ----------------------------------
 
-export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPauseAll, onResumeAll, onCancelAll, onReselect, onClearFinished }: { items: UploadItem[]; onCancelAll: () => void; onCancel: (id: string) => void; onRetry: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void; onPauseAll: () => void; onResumeAll: () => void; onReselect: (id: string) => void; onClearFinished: () => void }) {
+export function UploadPanel({ preparing, items, onCancel, onRetry, onPause, onResume, onPauseAll, onResumeAll, onCancelAll, onReselect, onClearFinished }: { preparing?: string | null; items: UploadItem[]; onCancelAll: () => void; onCancel: (id: string) => void; onRetry: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void; onPauseAll: () => void; onResumeAll: () => void; onReselect: (id: string) => void; onClearFinished: () => void }) {
   const [collapsed, setCollapsed] = useState(false)
   const rate = useUploadRate(items)
-  if (items.length === 0) return null
+  if (items.length === 0 && !preparing) return null
   const total = items.reduce((sum, item) => sum + item.sizeBytes, 0)
   const done = items.reduce((sum, item) => sum + (item.sizeBytes * item.progress) / 100, 0)
   const active = items.filter((item) => ['queued', 'preparing', 'uploading', 'finalizing', 'processing'].includes(item.status)).length
@@ -94,10 +94,11 @@ export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPau
   const iconButton = 'flex size-7 items-center justify-center rounded-[4px] text-[#92969b] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]'
   return <section aria-label="Feltöltések" className="vz-panel vz-upload-panel fixed bottom-4 right-4 z-40 w-[min(380px,calc(100vw-2rem))] overflow-hidden">
     <header className="vz-bar flex items-center gap-3 px-4 py-2.5">
-      <div className="min-w-0 flex-1"><p className="truncate text-sm">{title}</p>{eta > 0 && <p className="truncate text-[0.6875rem] tabular-nums text-[#7d878e]">{formatBytes(rate)}/s · {formatEta(eta)}</p>}</div>
+      <div className="min-w-0 flex-1"><p className="truncate text-sm">{items.length === 0 ? preparing : title}</p>{(eta > 0 || (preparing && items.length > 0)) && <p className="truncate text-[0.6875rem] tabular-nums text-[#7d878e]">{[preparing && items.length > 0 ? preparing : null, eta > 0 ? `${formatBytes(rate)}/s · ${formatEta(eta)}` : null].filter(Boolean).join(' · ')}</p>}</div>
+      {preparing && <Loader2 aria-hidden className="size-4 shrink-0 animate-spin text-[#ff5c35]" />}
       {uploading ? <button onClick={onPauseAll} aria-label="Összes szüneteltetése" title="Összes szüneteltetése" className={iconButton}><Pause className="size-3.5" /></button> : paused > 0 ? <button onClick={onResumeAll} aria-label="Összes folytatása" title="Összes folytatása" className={iconButton}><Play className="size-3.5" /></button> : null}
-      {(active > 0 || paused > 0) && <button onClick={onCancelAll} aria-label="Összes feltöltés megszakítása" title="Összes feltöltés megszakítása" className={`${iconButton} hover:!text-[#ff5c35]`}><CircleX className="size-4" /></button>}
-      {active === 0 && paused === 0 && <button onClick={onClearFinished} className="text-xs text-[#92969b] hover:text-[#ff5c35]">Bezárás</button>}
+      {(active > 0 || paused > 0 || Boolean(preparing)) && <button onClick={onCancelAll} aria-label="Összes feltöltés megszakítása" title="Összes feltöltés megszakítása" className={`${iconButton} hover:!text-[#ff5c35]`}><CircleX className="size-4" /></button>}
+      {active === 0 && paused === 0 && !preparing && <button onClick={onClearFinished} className="text-xs text-[#92969b] hover:text-[#ff5c35]">Bezárás</button>}
       <button onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? 'Kinyitás' : 'Összecsukás'} aria-expanded={!collapsed} className={iconButton}><ChevronDown className={`size-4 transition ${collapsed ? 'rotate-180' : ''}`} /></button>
     </header>
     <div className="h-[2px] bg-[#ffffff0d]"><div className="vz-upload-bar h-full bg-[#ff5c35] transition-[width] duration-500" data-live={active > 0 || undefined} style={{ width: `${percent}%` }} /></div>

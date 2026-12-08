@@ -128,10 +128,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_request, body, done) => done(null, body))
 
   const rateLimit = createRateLimiter(settings.rateLimitMax, settings.rateLimitWindowMs)
-  app.addHook('onRequest', async (request) => {
-    if (request.method === 'OPTIONS') return
-    if (!rateLimit(request)) throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Please try again shortly.')
-  })
+  const sessionRateLimit = createRateLimiter(settings.sessionRateLimitMax, settings.rateLimitWindowMs, (request) => `s:${request.accessSession?.id ?? ''}`)
 
   const passwordVerifier = createPasswordVerifier({ hash: settings.accessPasswordHash, plaintext: settings.accessPassword })
   const ownerVerifier = createPasswordVerifier({ hash: settings.ownerPasswordHash, plaintext: settings.ownerPassword })
@@ -158,6 +155,14 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     if (!session) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.')
     if (Date.parse(session.lastSeenAt) < Date.now() - 60_000) touchSession(db, session.id, new Date().toISOString())
     request.accessSession = { id: session.id, scope: session.scope }
+  })
+
+  // Rate limit after the session is known: a signed-in browser gets its own, much larger budget
+  // (uploads are many small requests); everyone else shares the per-IP limit.
+  app.addHook('onRequest', async (request) => {
+    if (request.method === 'OPTIONS') return
+    const allowed = request.accessSession ? sessionRateLimit(request) : rateLimit(request)
+    if (!allowed) throw new ApiError(429, 'RATE_LIMITED', 'Too many requests. Please try again shortly.')
   })
 
   // Every space-scoped route is authorized here, so no handler can forget it.

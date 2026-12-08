@@ -4,11 +4,11 @@ import type { FastifyRequest } from 'fastify'
  * Minimal in-memory sliding-window rate limiter. This is a single-process
  * deployment, so a shared Map is sufficient and no Redis is required.
  */
-export function createRateLimiter(max: number, windowMs: number) {
+export function createRateLimiter(max: number, windowMs: number, keyOf?: (request: FastifyRequest) => string) {
   const hits = new Map<string, number[]>()
 
   return function rateLimit(request: FastifyRequest): boolean {
-    const key = request.ip ?? request.socket.remoteAddress ?? 'unknown'
+    const key = keyOf ? keyOf(request) : (request.ip ?? request.socket.remoteAddress ?? 'unknown')
     const now = Date.now()
     const cutoff = now - windowMs
 

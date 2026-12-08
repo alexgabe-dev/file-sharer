@@ -21,6 +21,8 @@ export const deleteVault = (token: string) => apiDelete<{ deleted: boolean }>(sp
 export const getUsage = (token: string) => apiGet<Usage>(`${space(token)}/usage`)
 
 export const listFolders = (token: string) => apiGet<ApiFolder[]>(`${space(token)}/folders`)
+/** Find-or-create a whole folder tree in one request: path ("a/b/c") → folder id. */
+export const createFolderTree = (token: string, parentId: string | null, paths: string[]) => apiJson<{ folders: Record<string, string>; created: number }>(`${space(token)}/folders/tree`, { body: { parentId, paths } })
 export const createFolder = (token: string, name: string, parentId: string | null) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders`, { body: { name, parentId } })
 export const updateFolder = (token: string, id: string, patch: { name?: string; parentId?: string | null; starred?: boolean }) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
 export const updateFile = (token: string, id: string, patch: { name?: string; folderId?: string | null; starred?: boolean }) => apiJson<{ file: ApiFile }>(`${space(token)}/files/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })

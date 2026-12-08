@@ -74,6 +74,8 @@ export const config = {
   // Abuse protection (single process, in-memory).
   rateLimitMax: numberFrom('RATE_LIMIT_MAX', 300),
   rateLimitWindowMs: numberFrom('RATE_LIMIT_WINDOW_MS', 60 * 1000),
+  /** Signed-in browsers: a big folder upload is thousands of chunk requests a minute. */
+  sessionRateLimitMax: numberFrom('SESSION_RATE_LIMIT_MAX', 6000),
 
   // Temporary upload cleanup.
   tempFileMaxAgeMs: numberFrom('TEMP_FILE_MAX_AGE_MS', 60 * 60 * 1000),
