@@ -113,15 +113,17 @@ Ha valaki fájlkérő linken vagy a közös jelszóval tölt fel, a backend egy 
 10 perc csend után megy ki. A levél fájlneveket nem tartalmaz. Kikapcsolva marad, amíg ezek nincsenek beállítva:
 
 ```
-SMTP_URL=smtps://felhasznalo:jelszo@smtp.example.com:465
+RESEND_API_KEY=re_...                                       # ugyanúgy, mint a vizitor.hu-n
 NOTIFY_EMAIL_TO=te@example.com
-NOTIFY_EMAIL_FROM="vizitor tárhely <noreply@vizitor.hu>"   # nem kötelező
+RESEND_FROM_EMAIL="vizitor tárhely <info@vizitor.hu>"       # nem kötelező, ez az alapértelmezés
 PUBLIC_APP_URL=https://tarhely.vizitor.hu                   # a levélben lévő link, nem kötelező
 NOTIFY_QUIET_MS=600000                                      # legalább 10 perc
 ```
 
-A jelszóban lévő különleges karaktereket URL-kódolni kell (pl. `@` → `%40`). Ha a küldés nem sikerül,
-a backend percenként újrapróbálja, két nap után elengedi.
+A `vizitor.hu` domain a Resendben már hitelesítve van, így a feladó bármely `@vizitor.hu` cím lehet.
+Külön, csak küldésre jogosult, a `vizitor.hu` domainre korlátozott API-kulcs ajánlott. A kulcs a VPS
+`.env` fájljába kerül, Gitbe nem. Ha a küldés nem sikerül, a backend percenként újrapróbálja
+(Idempotency-Key-jel, így duplán nem megy ki), két nap után elengedi.
 
 ## File slugs
 

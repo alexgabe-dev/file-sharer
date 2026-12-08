@@ -30,7 +30,7 @@ import { registerDriveRoutes } from './files/drive-routes'
 import { registerShareRoutes } from './shares/routes'
 import { registerRequestRoutes } from './uploads/requests'
 import { actorOf, deviceLabel, logActivity } from './activity'
-import { runDigest, smtpSender } from './notify'
+import { resendSender, runDigest } from './notify'
 import { lockSpace, ownerConfigured, spaceAccess, unlockSpace, type AccessSession } from './auth/access'
 
 declare module 'fastify' {
@@ -196,14 +196,14 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   app.addHook('onClose', () => clearInterval(authSessionInterval))
 
   // E-mail digest of uploads by others; off unless SMTP and a recipient are configured.
-  if (settings.smtpUrl && settings.notifyEmailTo) {
-    const send = smtpSender(settings.smtpUrl, settings.notifyEmailFrom || `vizitor tárhely <${settings.notifyEmailTo}>`, settings.notifyEmailTo)
+  if (settings.resendApiKey && settings.notifyEmailTo) {
+    const send = resendSender(settings.resendApiKey, settings.resendFromEmail, settings.notifyEmailTo)
     const appUrl = settings.publicAppUrl || settings.frontendOrigins.find((origin) => origin.includes('tarhely')) || settings.frontendOrigins[0] || ''
     let sending = false
     const digest = async () => {
       if (sending) return
       sending = true
-      try { await runDigest(db, send, { quietMs: settings.notifyQuietMs, appUrl }) } catch (error) { app.log.warn({ err: error }, 'upload digest e-mail failed; will retry') } finally { sending = false }
+      try { await runDigest(db, send, { quietMs: settings.notifyQuietMs, appUrl }) } catch (error) { app.log.warn({ reason: error instanceof Error ? error.message : 'unknown' }, 'upload digest e-mail failed; will retry') } finally { sending = false }
     }
     const digestInterval = setInterval(() => { void digest() }, 60_000)
     digestInterval.unref()

@@ -1,10 +1,10 @@
+import { createHash } from 'node:crypto'
 import type Database from 'better-sqlite3'
-import nodemailer from 'nodemailer'
 
 /** One upload burst by someone other than the owner, waiting to be e-mailed. */
 export type DigestItem = { id: number; actor: 'request' | 'member'; name: string | null; count: number; requestTitle: string | null; spaceName: string | null; spaceKind: string | null; startedAt: string; at: string }
 export type Mail = { subject: string; text: string; html: string }
-export type SendMail = (mail: Mail) => Promise<void>
+export type SendMail = (mail: Mail, idempotencyKey: string) => Promise<void>
 
 /** Bursts that have gone quiet: nothing merged into them for `quietMs`. */
 export function pendingDigest(db: Database.Database, now: number, quietMs: number): DigestItem[] {
@@ -50,14 +50,26 @@ ${appUrl ? `<tr><td style="padding-top:20px"><a href="${escape(appUrl)}" style="
 export async function runDigest(db: Database.Database, send: SendMail, options: { now?: number; quietMs: number; appUrl: string }) {
   const items = pendingDigest(db, options.now ?? Date.now(), options.quietMs)
   if (items.length === 0) return 0
-  await send(renderDigest(items, options.appUrl))
+  // Same bursts → same key: if the mail went out but marking failed, Resend will not send it twice.
+  const key = `tarhely-digest-${createHash('sha256').update(items.map((item) => item.id).join(',')).digest('hex').slice(0, 32)}`
+  await send(renderDigest(items, options.appUrl), key)
   const mark = db.prepare('UPDATE activity_log SET notified_at = ? WHERE id = ?')
   const at = new Date().toISOString()
   db.transaction(() => { for (const item of items) mark.run(at, item.id) })()
   return items.length
 }
 
-export function smtpSender(smtpUrl: string, from: string, to: string): SendMail {
-  const transport = nodemailer.createTransport(smtpUrl)
-  return async (mail) => { await transport.sendMail({ from, to, subject: mail.subject, text: mail.text, html: mail.html }) }
+/** Resend HTTP API, as on vizitor.hu. The key and provider errors never reach a client or the log. */
+export function resendSender(apiKey: string, from: string, to: string, fetchImpl: typeof fetch = fetch): SendMail {
+  return async (mail, idempotencyKey) => {
+    const response = await fetchImpl('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ from, to: [to], subject: mail.subject, text: mail.text, html: mail.html }),
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!response.ok) throw new Error(`Resend responded with HTTP ${response.status}`)
+    const body = await response.json().catch(() => null) as { id?: string } | null
+    if (!body?.id) throw new Error('Resend accepted no e-mail id')
+  }
 }
