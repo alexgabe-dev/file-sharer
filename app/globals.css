@@ -315,3 +315,10 @@ html.vz [role='dialog']:focus-visible { outline: none; }
 .vz-upload-bar[data-live] { background-image: linear-gradient(90deg, transparent 0%, #ffffff80 50%, transparent 100%); background-size: 200% 100%; background-repeat: no-repeat; animation: vz-upload-shimmer 1.4s linear infinite }
 .vz-upload-done { animation: vz-upload-pop 600ms ease-out }
 @media (prefers-reduced-motion: reduce) { .vz-upload-panel, .vz-upload-row, .vz-upload-bar[data-live], .vz-upload-done { animation: none } }
+
+/* "Sign out everywhere else": the device count badge pops in and gives a nudge on hover. */
+@keyframes vz-badge-in { 0% { transform: scale(0) } 70% { transform: scale(1.2) } 100% { transform: scale(1) } }
+@keyframes vz-badge-nudge { 0%, 100% { transform: scale(1) } 50% { transform: scale(1.25) } }
+.vz-signout-badge { animation: vz-badge-in 360ms cubic-bezier(.2,.9,.3,1.3) both }
+.vz-signout-all:hover .vz-signout-badge { animation: vz-badge-nudge 600ms ease-in-out infinite }
+@media (prefers-reduced-motion: reduce) { .vz-signout-badge, .vz-signout-all:hover .vz-signout-badge { animation: none } }
