@@ -293,7 +293,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     ]
     const allStarred = items.every((item) => (item.kind === 'folder' ? item.folder.starred : item.file.starred))
     const entries: MenuEntry[] = []
-    if (single) entries.push({ label: 'Megnyitás', icon: Eye, onSelect: () => openItem(single), shortcut: single.kind === 'file' ? '␣' : `${K.mod}↓` })
+    if (single) entries.push({ label: 'Megnyitás', icon: Eye, onSelect: () => openItem(single), shortcut: single.kind === 'file' ? 'Space' : '↵' })
     entries.push({ label: items.length > 1 || single?.kind === 'folder' ? 'Letöltés ZIP-ben' : 'Letöltés', icon: Download, onSelect: () => download(keys) })
     if (single && isOwner) entries.push({ label: 'Megosztás linkkel', icon: Link2, onSelect: () => startShare(single) })
     entries.push('separator')
@@ -305,7 +305,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       const first = single
       if (first) entries.push({ label: 'Ugrás a helyére', icon: FolderInput, onSelect: () => setNav({ section: 'drive', folderId: first.kind === 'folder' ? first.folder.parentId ?? null : (first.file.folderId === 'all' ? null : first.file.folderId) }, keys[0]) })
     }
-    entries.push('separator', { label: 'Kukába helyezés', icon: Trash2, danger: true, onSelect: () => trashKeys(keys), shortcut: mac ? '⌘⌫' : 'Del' })
+    entries.push('separator', { label: 'Kukába helyezés', icon: Trash2, danger: true, onSelect: () => trashKeys(keys), shortcut: K.del })
     return entries
   }, [resolve, inTrash, restoreKeys, openItem, download, isOwner, startShare, toggleStar, searching, nav.section, setNav, trashKeys, K.mod, mac, notify])
 
@@ -435,16 +435,14 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
         const parent = folderById.get(nav.folderId)?.parentId ?? null
         setNav({ section: 'drive', folderId: parent }, folderKey(nav.folderId))
       }
-      // Finder-style navigation: ⌘↑ parent, ⌘↓ / ⌘O open.
-      if ((mod || event.altKey) && event.key === 'ArrowUp') { event.preventDefault(); goUp(); return }
-      if ((mod && (event.key === 'ArrowDown' || lower === 'o')) && keys.length === 1) { event.preventDefault(); const item = resolve(keys[0]); if (item) openItem(item); return }
+      // Only keys the browser itself does not use: no ⌘/Ctrl+letter/number combos that open, find, switch tabs or scroll.
       if (mod && event.key === 'Backspace' && keys.length === 0) return
       if (event.key === '?' ) { event.preventDefault(); setDialog({ type: 'shortcuts' }); return }
       // Quick Look: Space previews the selected file.
       if (event.key === ' ' && !mod) {
-        event.preventDefault()
         const item = keys.length > 0 ? resolve(anchorRef.current && selected.has(anchorRef.current) ? anchorRef.current : keys[0]) : null
-        if (item?.kind === 'file' && !inTrash) setViewerId(item.file.id)
+        // Without a previewable selection Space keeps scrolling the page.
+        if (item?.kind === 'file' && !inTrash) { event.preventDefault(); setViewerId(item.file.id) }
         return
       }
       if (mod && lower === 'x' && keys.length > 0 && !inTrash && isOwner) { event.preventDefault(); setCut(keys); notify(`${keys.length} elem kivágva · ${K.mod}V a beillesztéshez`); return }
@@ -456,12 +454,10 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
         if (ids.length + folderIds.length > 0) void run(() => moveItems(token, ids, folderIds, target), `${ids.length + folderIds.length} elem áthelyezve`)
         return
       }
-      if (mod && (lower === 'k' || lower === 'f')) { event.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); return }
-      if (mod && (event.key === '1' || event.key === '2')) { event.preventDefault(); const value = event.key === '1' ? 'list' : 'grid'; withTransition(() => setView(value)); window.localStorage.setItem('vz-view', value); return }
-      if (mod && event.shiftKey && lower === 'a') { event.preventDefault(); setSelected(new Set()); return }
+      if (!mod && !event.altKey && lower === 'v' && !event.shiftKey) { const value = view === 'list' ? 'grid' : 'list'; withTransition(() => setView(value)); window.localStorage.setItem('vz-view', value); return }
       if (event.key === 'Backspace' && keys.length === 0) { event.preventDefault(); goUp(); return }
       const arrows: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
-      if (event.key in arrows && orderedKeys.length > 0 && !(view === 'list' && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))) {
+      if (event.key in arrows && !mod && !event.altKey && selected.size > 0 && orderedKeys.length > 0 && !(view === 'list' && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))) {
         event.preventDefault()
         const from = anchorRef.current ? orderedKeys.indexOf(anchorRef.current) : -1
         let step = arrows[event.key]
@@ -478,13 +474,6 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
         } else setSelected(new Set([next]))
         anchorRef.current = next
         focusKey(next)
-        return
-      }
-      if (event.key === 'Home' || event.key === 'End') {
-        if (orderedKeys.length === 0) return
-        event.preventDefault()
-        const next = event.key === 'Home' ? orderedKeys[0] : orderedKeys[orderedKeys.length - 1]
-        setSelected(new Set([next])); anchorRef.current = next; focusKey(next)
         return
       }
       if (mod && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelected(new Set(orderedKeys)) }
@@ -641,7 +630,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
               if (event.key === 'Escape') { event.preventDefault(); setQuery(''); event.currentTarget.blur() }
               else if ((event.key === 'ArrowDown' || event.key === 'Enter') && orderedKeys[0]) { event.preventDefault(); event.currentTarget.blur(); setSelected(new Set([orderedKeys[0]])); anchorRef.current = orderedKeys[0]; focusKey(orderedKeys[0]) }
             }} placeholder={inTrash ? 'Keresés a kukában' : 'Keresés a tárhelyen'} aria-label="Keresés" className="min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:outline-none placeholder:text-[#6b747b]" />
-            {query ? <button onClick={() => setQuery('')} aria-label="Keresés törlése" className="text-[#7d878e] hover:text-[#f1f1ec]"><X className="size-4" /></button> : <kbd className="hidden rounded-[3px] border border-[#ffffff1a] px-1.5 font-mono text-[0.625rem] text-[#7d878e] sm:block">{K.mod}K</kbd>}
+            {query ? <button onClick={() => setQuery('')} aria-label="Keresés törlése" className="text-[#7d878e] hover:text-[#f1f1ec]"><X className="size-4" /></button> : <kbd className="hidden rounded-[3px] border border-[#ffffff1a] px-1.5 font-mono text-[0.625rem] text-[#7d878e] sm:block">/</kbd>}
           </label>
           <button onClick={() => setDialog({ type: 'shortcuts' })} aria-label="Billentyűparancsok" title="Billentyűparancsok (?)" className="ml-auto hidden size-10 items-center justify-center rounded-[6px] text-[#7d878e] transition hover:bg-[#ffffff0a] hover:text-[#f1f1ec] [@media(hover:hover)]:flex"><Keyboard className="size-[18px]" strokeWidth={1.75} /></button>
         </div>
@@ -768,7 +757,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
 
 function shortcutGroups(K: ReturnType<typeof keyLabels>, mac: boolean): ShortcutGroup[] {
   return [
-    { title: 'Navigáció', items: [[['↑↓←→'], 'Mozgás'], [[`${K.mod}↓`], 'Megnyitás'], [[`${K.mod}↑`], 'Szülőmappa'], [['Home', 'End'], 'Első / utolsó elem'], [[`${K.mod}K`], 'Keresés'], [[`${K.mod}1`, `${K.mod}2`], 'Lista / rács nézet']] },
+    { title: 'Navigáció', items: [[['↑↓←→'], 'Mozgás a kijelöltből'], [['↵'], 'Megnyitás'], [[mac ? '⌫' : 'Backspace'], 'Szülőmappa (ha nincs kijelölés)'], [['/'], 'Keresés'], [['V'], 'Lista / rács nézet']] },
     { title: 'Kijelölés', items: [[[`${K.mod}A`], 'Összes kijelölése'], [[`${K.shift}↑↓`], 'Kijelölés bővítése'], [['Klikk'], 'Hozzáadás / elvétel'], [['Esc'], 'Kijelölés megszüntetése']] },
     { title: 'Műveletek', items: [[['Space'], 'Gyorsnézet'], [[mac ? '⌥' : 'Alt'], 'Kép előnézet (tartsd)'], [['F2'], 'Átnevezés'], [[`${K.mod}X`, `${K.mod}V`], 'Kivágás és beillesztés'], [['S'], 'Csillagozás'], [[K.del], 'Kukába'], [['U'], 'Feltöltés'], [[`${K.shift}N`], 'Új mappa']] },
     { title: 'Gyorsnézet', items: [[['←', '→'], 'Előző / következő'], [['Space', 'Esc'], 'Bezárás']] },
