@@ -2,17 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Info, ListChecks, Check, Minus, Keyboard, Link2, List, Menu, Scissors, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, Inbox, FolderPlus, FolderUp, Grid2X2, Info, ListChecks, Check, Minus, Keyboard, Link2, List, Menu, Scissors, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react'
 import { useFileSpace } from '@/lib/files/use-file-space'
 import type { Folder, SharedFile } from '@/lib/files/types'
 import { downloadFile } from '@/lib/files/share'
-import { createFolder, emptyTrash, getUsage, listShares, moveItems, purgeItems, restoreItems, revokeShare, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type Usage } from '@/lib/drive/api'
+import { createFolder, emptyTrash, getUsage, listRequests, listShares, moveItems, purgeItems, requestUrl, restoreItems, revokeRequest, revokeShare, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type UploadRequest, type Usage } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive/format'
 import { collectDropped, collectFromInput, type TreeFile } from '@/lib/drive/upload-tree'
 import { FileViewer } from '@/components/shared-files/viewer'
 import { ContextMenu, Sidebar, Toast, UploadPanel, type MenuEntry, type Section, type ToastState } from './chrome'
-import { ConfirmDialog, MoveDialog, NameDialog, ShareDialog, ShortcutsDialog, type ShortcutGroup, type ShareTarget } from './dialogs'
+import { ConfirmDialog, copyText, MoveDialog, NameDialog, RequestDialog, ShareDialog, ShortcutsDialog, VaultDialog, type ShortcutGroup, type ShareTarget } from './dialogs'
 import { keyLabels, useIsMac } from '@/lib/drive/keys'
 import { FileCard, fileKey, FolderCard, folderKey, ListRow } from './items'
 import { FileGlyph, FolderGlyph } from './file-icon'
@@ -43,7 +43,7 @@ function readPref<T extends string>(key: string, fallback: T, allowed: readonly 
   return value && allowed.includes(value) ? value : fallback
 }
 
-export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLock, onLogout }: { space: SpaceSummary; spaces: SpaceSummary[]; isOwner: boolean; onSpace: (token: string, nav?: Nav) => void; onLock: (token: string) => void; onLogout: () => void }) {
+export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLock, onLogout, onSpacesChanged }: { space: SpaceSummary; spaces: SpaceSummary[]; isOwner: boolean; onSpace: (token: string, nav?: Nav) => void; onLock: (token: string) => void; onLogout: () => void; onSpacesChanged?: (goTo?: string | null) => Promise<void> }) {
   const token = summary.token
   const space = useFileSpace(token, { drive: true })
   const { reload } = space
@@ -58,6 +58,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const [viewerId, setViewerId] = useState<string | null>(null)
   const [usage, setUsage] = useState<Usage | null>(null)
   const [shares, setShares] = useState<ShareLink[] | null>(null)
+  const [requests, setRequests] = useState<Array<UploadRequest & { spaceToken: string; spaceName: string }> | null>(null)
   const [details, setDetailsState] = useState(false)
   useEffect(() => { setDetailsState(window.localStorage.getItem('vz-details') === '1') }, [])
   const setDetails = useCallback((value: boolean | ((current: boolean) => boolean)) => setDetailsState((current) => { const next = typeof value === 'function' ? value(current) : value; window.localStorage.setItem('vz-details', next ? '1' : '0'); return next }), [])
@@ -65,7 +66,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const [drawer, setDrawer] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [dropKey, setDropKey] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<null | { type: 'newFolder' } | { type: 'rename'; item: Item } | { type: 'move'; keys: string[] } | { type: 'share'; target: ShareTarget } | { type: 'purge'; keys: string[] } | { type: 'empty' } | { type: 'shortcuts' }>(null)
+  const [dialog, setDialog] = useState<null | { type: 'newFolder' } | { type: 'rename'; item: Item } | { type: 'move'; keys: string[] } | { type: 'share'; target: ShareTarget } | { type: 'purge'; keys: string[] } | { type: 'empty' } | { type: 'shortcuts' } | { type: 'request'; folder: { id: string | null; name: string } } | { type: 'vault'; vault: SpaceSummary | null }>(null)
   // Cut (⌘X) items waiting to be pasted (⌘V) into another folder.
   const [cut, setCut] = useState<string[]>([])
   const mac = useIsMac()
@@ -114,6 +115,14 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   useEffect(() => { refreshUsage() }, [refreshUsage, space.files.length, space.trash.length])
   const refreshShares = useCallback(() => { if (isOwner) listShares(token).then(setShares).catch(() => setShares([])) }, [isOwner, token])
   useEffect(() => { if (nav.section === 'shared' || (details && !dialog)) refreshShares() }, [nav.section, refreshShares, details, dialog])
+  // File requests live per space; this page gathers them from every open space.
+  const openSpaces = useMemo(() => spaces.filter((item) => !item.locked), [spaces])
+  const refreshRequests = useCallback(() => {
+    if (!isOwner) return
+    Promise.all(openSpaces.map((item) => listRequests(item.token).then((list) => list.map((link) => ({ ...link, spaceToken: item.token, spaceName: item.kind === 'drive' ? 'Saját meghajtó' : item.name }))).catch(() => [])))
+      .then((all) => setRequests(all.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt))))
+  }, [isOwner, openSpaces])
+  useEffect(() => { if (nav.section === 'shared' && !dialog) refreshRequests() }, [nav.section, refreshRequests, dialog])
 
   const sync = useCallback(async () => { await reload(); refreshUsage() }, [reload, refreshUsage])
 
@@ -146,6 +155,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
 
   // The current folder disappeared (deleted elsewhere / bad URL): go to the root.
   const currentFolder = nav.folderId ? folderById.get(nav.folderId) : undefined
+  const rootName = summary.kind === 'drive' ? 'Saját meghajtó' : summary.name
   useEffect(() => { if (nav.folderId && !space.remoteLoading && !currentFolder) setNav({ section: 'drive', folderId: null }) }, [nav.folderId, currentFolder, space.remoteLoading, setNav])
 
   const breadcrumb = useMemo(() => {
@@ -300,6 +310,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     if (single) entries.push({ label: 'Megnyitás', icon: Eye, onSelect: () => openItem(single), shortcut: single.kind === 'file' ? 'Space' : '↵' })
     entries.push({ label: items.length > 1 || single?.kind === 'folder' ? 'Letöltés ZIP-ben' : 'Letöltés', icon: Download, onSelect: () => download(keys) })
     if (single && isOwner) entries.push({ label: 'Megosztás linkkel', icon: Link2, onSelect: () => startShare(single) })
+    if (single?.kind === 'folder' && isOwner) entries.push({ label: 'Fájlkérő link…', icon: Inbox, onSelect: () => setDialog({ type: 'request', folder: { id: single.folder.id, name: single.folder.name } }) })
     entries.push('separator')
     if (single) entries.push({ label: 'Átnevezés', icon: Pencil, onSelect: () => setDialog({ type: 'rename', item: single }), shortcut: 'F2' })
     entries.push({ label: 'Áthelyezés…', icon: FolderInput, onSelect: () => setDialog({ type: 'move', keys }) })
@@ -320,7 +331,8 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     { label: 'Fájlok feltöltése', icon: Upload, onSelect: () => fileInput.current?.click(), shortcut: 'U' },
     { label: 'Mappa feltöltése', icon: FolderUp, onSelect: () => folderInput.current?.click() },
     ...(cut.length > 0 ? ['separator' as const, { label: `Beillesztés ide (${cut.length})`, icon: FolderInput, shortcut: `${K.mod}V`, onSelect: () => { const target = nav.folderId; const { ids, folderIds } = splitKeys(cut.filter((key) => key !== (target ? folderKey(target) : ''))); setCut([]); if (ids.length + folderIds.length > 0) void run(() => moveItems(token, ids, folderIds, target), `${ids.length + folderIds.length} elem áthelyezve`) } }] : []),
-  ], [cut, K.mod, nav.folderId, run, token])
+    ...(isOwner ? ['separator' as const, { label: 'Fájlkérő link ide…', icon: Inbox, onSelect: () => setDialog({ type: 'request', folder: { id: nav.folderId, name: currentFolder?.name ?? rootName } }) }] : []),
+  ], [cut, K.mod, nav.folderId, run, token, isOwner, currentFolder, rootName])
 
   // ---- Delegated pointer/keyboard handling: no per-item closures --------------
   const keyFromEvent = (event: { target: EventTarget }) => (event.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key ?? null
@@ -614,7 +626,9 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const sidebar = <Sidebar spaces={spaces} activeToken={token} section={nav.section} isOwner={isOwner} usage={usage}
     onSection={(section) => { const drive = spaces.find((item) => item.kind === 'drive'); if (summary.kind !== 'drive' && drive) onSpace(drive.token, { section, folderId: null }); else setNav({ section, folderId: null }) }}
     onSpace={(next) => { if (next !== token) onSpace(next, { section: 'drive', folderId: null }); else setNav({ section: 'drive', folderId: null }) }}
-    onLock={onLock} onLogout={onLogout} newButton={newButton} />
+    onLock={onLock} onLogout={onLogout} newButton={newButton}
+    onNewVault={isOwner && onSpacesChanged ? () => setDialog({ type: 'vault', vault: null }) : undefined}
+    onVaultSettings={isOwner && onSpacesChanged ? (vault) => setDialog({ type: 'vault', vault }) : undefined} />
 
   const sortIcon = (key: SortKey) => sortKey === key ? (sortDesc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />) : null
 
@@ -714,17 +728,18 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
           <div className="flex items-center gap-2">
             {inTrash && (space.trash.length + space.trashFolders.length > 0) && <button onClick={() => setDialog({ type: 'empty' })} className="vz-btn border-[#ffffff26] text-[#ff7a6b] hover:bg-[#ff5f5714]"><Trash2 className="size-4" /> Kuka ürítése</button>}
             {nav.section === 'drive' && !searching && <>
+              {isOwner && <button onClick={() => setDialog({ type: 'request', folder: { id: nav.folderId, name: currentFolder?.name ?? rootName } })} aria-label="Fájlkérő link" title="Fájlkérő link: mások feltölthetnek ide" className="vz-btn vz-btn-ghost hidden px-3 md:inline-flex"><Inbox className="size-4" /></button>}
               <button onClick={() => setDialog({ type: 'newFolder' })} className="vz-btn vz-btn-ghost hidden sm:inline-flex"><FolderPlus className="size-4" /> Új mappa</button>
               <button onClick={() => fileInput.current?.click()} className="vz-btn vz-btn-orange hidden sm:inline-flex"><Upload className="size-4" /> Feltöltés</button>
             </>}
           </div>
         </div>
 
-        {nav.section === 'shared' ? <SharedLinks shares={shares} fileById={fileById} folderById={folderById} pathOf={pathOf} onCopy={async (link) => { try { await navigator.clipboard.writeText(shareUrl(link.token)); notify('Link vágólapra másolva') } catch { window.prompt('Link másolása:', shareUrl(link.token)) } }} onRevoke={(link) => void run(async () => { await revokeShare(token, link.id); refreshShares() }, 'Link visszavonva')} onOpen={(link) => {
+        {nav.section === 'shared' ? <><RequestLinks requests={requests} pathOf={pathOf} onCopy={async (link) => { await copyText(requestUrl(link.token)); notify('Link vágólapra másolva') }} onRevoke={(link) => void run(async () => { await revokeRequest(link.spaceToken, link.id); refreshRequests() }, 'Link visszavonva')} onOpen={(link) => { if (link.spaceToken === token) setNav({ section: 'drive', folderId: link.folderId }); else onSpace(link.spaceToken, { section: 'drive', folderId: link.folderId }) }} currentToken={token} /><SharedLinks shares={shares} fileById={fileById} folderById={folderById} pathOf={pathOf} onCopy={async (link) => { try { await navigator.clipboard.writeText(shareUrl(link.token)); notify('Link vágólapra másolva') } catch { window.prompt('Link másolása:', shareUrl(link.token)) } }} onRevoke={(link) => void run(async () => { await revokeShare(token, link.id); refreshShares() }, 'Link visszavonva')} onOpen={(link) => {
           if (!link.targetId) return
           if (link.kind === 'folder') setNav({ section: 'drive', folderId: link.targetId })
           else { const file = fileById.get(link.targetId); setNav({ section: 'drive', folderId: file && file.folderId !== 'all' ? file.folderId : null }); window.setTimeout(() => setSelected(new Set([fileKey(link.targetId as string)])), 0) }
-        }} /> : <section aria-label="Fájlok" className={`vz-panel relative mt-8 ${selection.count > 0 ? 'mb-20' : ''}`}>
+        }} /></> : <section aria-label="Fájlok" className={`vz-panel relative mt-8 ${selection.count > 0 ? 'mb-20' : ''}`}>
           {/* Window bar + column header stay visible while scrolling long lists. */}
           <div className="sticky top-16 z-20 rounded-t-[12px] bg-[#111419]">
           <div className="vz-bar flex items-center gap-4 rounded-t-[12px] px-3.5 py-2.5">
@@ -818,6 +833,11 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       sourceFolderIds={dialog?.type === 'move' ? dialog.keys.map((key) => { const item = resolve(key); return item?.kind === 'folder' ? item.folder.parentId ?? null : item && item.file.folderId !== 'all' ? item.file.folderId : null }) : []}
       startFolderId={nav.section === 'drive' ? nav.folderId : null} count={dialog?.type === 'move' ? dialog.keys.length : 0}
       onMove={async (target) => { if (dialog?.type !== 'move') return; const { ids, folderIds } = splitKeys(dialog.keys); const count = dialog.keys.length; setSelected(new Set()); await run(() => moveItems(token, ids, folderIds, target), `${count} elem áthelyezve`) }} />
+    <RequestDialog open={dialog?.type === 'request'} onOpenChange={(open) => { if (!open) setDialog(null) }} spaceToken={token} folder={dialog?.type === 'request' ? dialog.folder : null} notify={notify} onChange={refreshRequests} />
+    <VaultDialog open={dialog?.type === 'vault'} onOpenChange={(open) => { if (!open) setDialog(null) }} vault={dialog?.type === 'vault' ? dialog.vault : null}
+      onCreated={(created) => { notify(`„${created.name}” létrehozva`); void onSpacesChanged?.(created.token) }}
+      onUpdated={() => { notify('Mentve'); void onSpacesChanged?.() }}
+      onDeleted={(deleted) => { notify('Védett mappa törölve'); void onSpacesChanged?.(deleted === token ? null : undefined) }} />
     <ShareDialog open={dialog?.type === 'share'} onOpenChange={(open) => { if (!open) setDialog(null) }} spaceToken={token} target={dialog?.type === 'share' ? dialog.target : null} notify={notify} />
     <ConfirmDialog open={dialog?.type === 'purge'} onOpenChange={(open) => { if (!open) setDialog(null) }} title="Végleges törlés?" description={dialog?.type === 'purge' ? `${dialog.keys.length === 1 ? `„${itemName(dialog.keys[0])}”` : `${dialog.keys.length} elem`} véglegesen törlődik. Nem vonható vissza.` : ''} confirmLabel="Végleges törlés" onConfirm={async () => { if (dialog?.type !== 'purge') return; const { ids, folderIds } = splitKeys(dialog.keys); setSelected(new Set()); await run(() => purgeItems(token, ids, folderIds), 'Véglegesen törölve') }} />
     <ConfirmDialog open={dialog?.type === 'empty'} onOpenChange={(open) => { if (!open) setDialog(null) }} title="Kuka ürítése?" description="Nem vonható vissza." confirmLabel="Kuka ürítése" onConfirm={async () => { setSelected(new Set()); await run(() => emptyTrash(token), 'A kuka kiürült') }} />
@@ -883,3 +903,18 @@ function SharedLinks({ shares, fileById, folderById, pathOf, onCopy, onRevoke, o
   </section>
 }
 
+
+type SpacedRequest = UploadRequest & { spaceToken: string; spaceName: string }
+function RequestLinks({ requests, currentToken, pathOf, onCopy, onRevoke, onOpen }: { requests: SpacedRequest[] | null; currentToken: string; pathOf: (id: string | null) => string; onCopy: (link: SpacedRequest) => void; onRevoke: (link: SpacedRequest) => void; onOpen: (link: SpacedRequest) => void }) {
+  if (!requests || requests.length === 0) return null
+  return <section className="vz-panel mt-8 overflow-hidden">
+    <div className="vz-bar flex items-center gap-4 px-3.5 py-2.5"><span className="vz-path flex-1 px-3 py-1">fájlkérő linkek</span></div>
+    <ul className="p-1.5">{requests.map((link) => <li key={link.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 rounded-[8px] px-3 py-3 transition hover:bg-[#ff5c3512] md:grid-cols-[auto_minmax(0,1fr)_10rem_6rem_auto]">
+      <span className="flex h-[27px] w-[34px] items-center justify-center text-[#ff5c35]"><Inbox className="size-5" strokeWidth={1.75} /></span>
+      <button onClick={() => onOpen(link)} className="min-w-0 text-left"><p className="truncate text-sm text-[#eef1f2] hover:text-[#ff5c35]">{link.title}</p><p className="truncate text-xs text-[#7d878e]">{link.spaceToken === currentToken ? pathOf(link.folderId) : [link.spaceName, link.folderName].filter(Boolean).join(' / ')}{link.hasPassword && ' · jelszóval'}{link.imagesOnly && ' · csak képek'}</p></button>
+      <span className="hidden text-[0.8125rem] text-[#9aa4aa] md:block">{formatExpiry(link.expiresAt)}</span>
+      <span className="hidden text-right text-[0.8125rem] tabular-nums text-[#9aa4aa] md:block" title={link.lastUploadAt ? `Utoljára: ${formatDate(Date.parse(link.lastUploadAt))}` : undefined}>{link.uploadCount} feltöltés</span>
+      <span className="flex items-center gap-1"><button onClick={() => onCopy(link)} aria-label="Link másolása" className="flex size-9 items-center justify-center rounded-[4px] text-[#a8aeb2] hover:bg-[#ffffff0a] hover:text-[#ff5c35]"><Copy className="size-4" /></button><button onClick={() => onRevoke(link)} aria-label="Visszavonás" className="flex size-9 items-center justify-center rounded-[4px] text-[#a8aeb2] hover:bg-[#ff5f5714] hover:text-[#ff7a6b]"><X className="size-4" /></button></span>
+    </li>)}</ul>
+  </section>
+}

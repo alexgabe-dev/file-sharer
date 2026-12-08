@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronDown, Clock, HardDrive, Link2, Lock, LogOut, Pause, Play, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Clock, HardDrive, Link2, Lock, LogOut, Pause, Play, Plus, RotateCcw, Settings2, Star, Trash2, Unlock, X } from 'lucide-react'
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
@@ -21,9 +21,9 @@ const sections: Array<{ id: Section; label: string; icon: typeof HardDrive; owne
   { id: 'trash', label: 'Kuka', icon: Trash2 },
 ]
 
-export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSection, onSpace, onLock, onLogout, newButton }: {
+export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSection, onSpace, onLock, onLogout, onNewVault, onVaultSettings, newButton }: {
   spaces: SpaceSummary[]; activeToken: string; section: Section; isOwner: boolean; usage: Usage | null
-  onSection: (section: Section) => void; onSpace: (token: string) => void; onLock: (token: string) => void; onLogout: () => void; newButton: ReactNode
+  onSection: (section: Section) => void; onSpace: (token: string) => void; onLock: (token: string) => void; onLogout: () => void; onNewVault?: () => void; onVaultSettings?: (space: SpaceSummary) => void; newButton: ReactNode
 }) {
   const active = spaces.find((space) => space.token === activeToken)
   const others = spaces.filter((space) => space.kind !== 'drive')
@@ -39,13 +39,16 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
         return <button key={item.id} onClick={() => onSection(item.id)} aria-current={current ? 'page' : undefined} className="vz-nav-item"><item.icon className="size-[18px] shrink-0" strokeWidth={1.75} />{item.label}</button>
       })}
     </nav>
-    {others.length > 0 && <div className="mt-6 px-3">
-      <p className="vz-eyebrow px-3 pb-2">Védett mappák</p>
+    {(others.length > 0 || onNewVault) && <div className="mt-6 px-3">
+      <div className="flex items-center justify-between pb-2 pl-3 pr-1.5"><p className="vz-eyebrow">Védett mappák</p>{onNewVault && <button onClick={onNewVault} aria-label="Új védett mappa" title="Új védett mappa" className="flex size-6 items-center justify-center rounded-[4px] text-[#7d878e] transition hover:bg-[#ffffff0d] hover:text-[#ff5c35]"><Plus className="size-3.5" /></button>}</div>
       {others.map((space) => <div key={space.token} className="group relative">
-        <button onClick={() => onSpace(space.token)} aria-current={space.token === activeToken ? 'page' : undefined} className="vz-nav-item pr-10">
+        <button onClick={() => onSpace(space.token)} aria-current={space.token === activeToken ? 'page' : undefined} className={`vz-nav-item ${space.custom && onVaultSettings && !space.locked ? 'pr-16' : 'pr-10'}`}>
           {space.locked ? <Lock className="size-[18px] shrink-0" strokeWidth={1.75} /> : <Unlock className="size-[18px] shrink-0" strokeWidth={1.75} />}<span className="truncate">{space.name}</span>
         </button>
-        {!space.locked && isOwner && space.kind === 'vault' && <button onClick={() => onLock(space.token)} aria-label={`${space.name} lezárása`} title="Lezárás" className="absolute right-1.5 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-[4px] text-[#92969b] opacity-0 transition hover:bg-[#ffffff0d] hover:text-[#ff5c35] focus-visible:opacity-100 group-hover:opacity-100"><Lock className="size-3.5" /></button>}
+        <span className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center">
+          {!space.locked && space.custom && onVaultSettings && <button onClick={() => onVaultSettings(space)} aria-label={`${space.name} beállításai`} title="Beállítások" className="flex size-7 items-center justify-center rounded-[4px] text-[#92969b] opacity-0 transition hover:bg-[#ffffff0d] hover:text-[#ff5c35] focus-visible:opacity-100 group-hover:opacity-100"><Settings2 className="size-3.5" /></button>}
+          {!space.locked && isOwner && space.kind === 'vault' && <button onClick={() => onLock(space.token)} aria-label={`${space.name} lezárása`} title="Lezárás" className="flex size-7 items-center justify-center rounded-[4px] text-[#92969b] opacity-0 transition hover:bg-[#ffffff0d] hover:text-[#ff5c35] focus-visible:opacity-100 group-hover:opacity-100"><Lock className="size-3.5" /></button>}
+        </span>
       </div>)}
     </div>}
     <div className="mt-auto space-y-4 border-t border-[#ffffff0d] p-5">

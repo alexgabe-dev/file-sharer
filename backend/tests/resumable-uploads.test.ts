@@ -20,7 +20,7 @@ function setup(overrides: Overrides = {}) {
   const now = new Date().toISOString()
   const spaceId = randomUUID()
   const token = `space-${randomUUID()}`
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run(spaceId, token, 'Test', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(spaceId, token, 'Test', now, now)
   db.close()
   const app = buildServer({ databasePath, storageRoot: root, frontendOrigins: ['https://frontend.example'], uploadChunkSizeBytes: 1024, logLevel: 'silent', authDisabled: true, ...overrides })
   return { app, root, databasePath, token, spaceId }

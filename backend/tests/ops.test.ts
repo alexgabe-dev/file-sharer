@@ -72,7 +72,7 @@ test('online backup produces a valid database copy', async () => {
   const db = openDatabase(databasePath)
   migrate(db, join(process.cwd(), 'backend/migrations'))
   const now = new Date().toISOString()
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run(randomUUID(), 'backup-token', 'Backup Space', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(randomUUID(), 'backup-token', 'Backup Space', now, now)
 
   const backupDir = join(root, 'backups', 'run')
   mkdirSync(backupDir, { recursive: true })

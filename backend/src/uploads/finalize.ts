@@ -30,6 +30,8 @@ export type FinalizeInput = {
   sourcePath: string
   /** Set when finalizing a resumable session; its reservation is excluded and it is marked complete. */
   sessionId?: string
+  /** Name a file request uploader gave (shown to the owner). */
+  uploaderName?: string | null
 }
 
 /**
@@ -61,8 +63,8 @@ export function finalizeUploadedFile(input: FinalizeInput): { publicId: string }
       // The target folder may have been trashed while the upload was running.
       const folderId = input.folderInternalId && db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL').get(input.folderInternalId) ? input.folderInternalId : null
       const slug = generateSlug(input.originalName, (candidate) => Boolean(db.prepare('SELECT 1 FROM files WHERE slug = ?').get(candidate)))
-      db.prepare('INSERT INTO files (id, public_id, space_id, folder_id, original_name, storage_key, mime_type, size_bytes, uploaded_at, uploader_name, status, width, height, duration_seconds, thumbnail_storage_key, deleted_at, slug) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?)')
-        .run(internalId, publicId, input.spaceId, folderId, input.originalName, storageKey, input.mimeType, input.sizeBytes, now, status, slug)
+      db.prepare('INSERT INTO files (id, public_id, space_id, folder_id, original_name, storage_key, mime_type, size_bytes, uploaded_at, uploader_name, status, width, height, duration_seconds, thumbnail_storage_key, deleted_at, slug) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?)')
+        .run(internalId, publicId, input.spaceId, folderId, input.originalName, storageKey, input.mimeType, input.sizeBytes, now, input.uploaderName ?? null, status, slug)
       if (input.sessionId) db.prepare("UPDATE upload_sessions SET status = 'complete', updated_at = ? WHERE id = ?").run(now, input.sessionId)
     })()
   } catch (error) {

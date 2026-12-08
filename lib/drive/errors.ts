@@ -18,6 +18,13 @@ const MESSAGES: Record<string, string> = {
   SPACE_LOCKED: 'A mappa le van zárva.',
   FORBIDDEN: 'Ehhez nincs jogosultságod.',
   SHARE_NOT_FOUND: 'A link már nem létezik.',
+  REQUEST_NOT_FOUND: 'A link lejárt vagy nem létezik.',
+  IMAGES_ONLY: 'Ide csak képek és videók tölthetők fel.',
+  INVALID_FILE_TYPE: 'Ez a fájltípus nem tölthető fel.',
+  VAULT_NOT_EMPTY: 'Csak üres védett mappa törölhető. Előbb ürítsd ki, a kukát is.',
+  INVALID_NAME: 'A név 1–80 karakter lehet.',
+  INVALID_PASSWORD_FORMAT: 'A jelszó legalább 6 karakter legyen.',
+  INVALID_PASSWORD: 'Hibás jelszó.',
 }
 
 export function errorMessage(error: unknown): string {

@@ -50,6 +50,8 @@ export class ResumableUpload {
     private readonly chunkConcurrency: number,
     private readonly callbacks: ResumableCallbacks,
     private readonly record?: PersistedUpload,
+    /** Optional name sent with a file request upload. */
+    private readonly uploaderName?: string,
   ) {}
 
   async start() {
@@ -136,7 +138,7 @@ export class ResumableUpload {
         }
       }
     }
-    const { upload } = await initUpload(this.token, { name: this.name, sizeBytes: this.file.size, mimeType: this.file.type, folderId: this.folderId })
+    const { upload } = await initUpload(this.token, { name: this.name, sizeBytes: this.file.size, mimeType: this.file.type, folderId: this.folderId, ...(this.uploaderName ? { uploaderName: this.uploaderName } : {}) })
     this.uploadId = upload.publicId
     this.chunkSizeBytes = upload.chunkSizeBytes
     this.totalChunks = upload.totalChunks

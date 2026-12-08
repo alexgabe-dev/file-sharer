@@ -17,7 +17,7 @@ function setup(hasThumbnail: boolean) {
   const now = new Date().toISOString()
   const spaceId = randomUUID()
   const token = `space-${randomUUID()}`
-  db.prepare('INSERT INTO shared_spaces VALUES (?, ?, ?, ?, ?)').run(spaceId, token, 'Test', now, now)
+  db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(spaceId, token, 'Test', now, now)
   const fileId = randomUUID()
   const storage = new FileStorage(root)
   const storageKey = `objects/${randomUUID()}`

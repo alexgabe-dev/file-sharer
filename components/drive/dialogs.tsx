@@ -1,12 +1,12 @@
 'use client'
 
 import { Dialog } from '@base-ui/react/dialog'
-import { AlertTriangle, Check, ChevronRight, Copy, HardDrive, Link2, Loader2, Lock, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Copy, HardDrive, Inbox, Link2, Loader2, Lock, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Folder } from '@/lib/files/types'
 import { FolderGlyph } from './file-icon'
 import { compareNames, formatExpiry } from '@/lib/drive/format'
-import { createShare, listShares, revokeShare, shareUrl, updateShare, type ShareLink } from '@/lib/drive/api'
+import { createRequest, createShare, createVault, deleteVault, listRequests, listShares, requestUrl, revokeRequest, revokeShare, shareUrl, updateShare, updateVault, type ShareLink, type SpaceSummary, type UploadRequest } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 
 export function Modal({ open, onOpenChange, title, description, children, wide = false, initialFocus }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: ReactNode; children: ReactNode; wide?: boolean | 'xl'; initialFocus?: React.RefObject<HTMLElement | null> }) {
@@ -205,5 +205,152 @@ export function ShortcutsDialog({ open, onOpenChange, groups }: { open: boolean;
         </dl>
       </section>)}
     </div>
+  </Modal>
+}
+
+const field = 'mt-1.5 h-10 w-full rounded-[6px] border border-input bg-[#0c0e11] px-2.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+export async function copyText(text: string) {
+  try { await navigator.clipboard.writeText(text) } catch { window.prompt('Link másolása:', text) }
+}
+
+/** Upload request: a link others can upload into, without seeing anything. */
+export function RequestDialog({ open, onOpenChange, spaceToken, folder, notify, onChange }: { open: boolean; onOpenChange: (open: boolean) => void; spaceToken: string; folder: { id: string | null; name: string } | null; notify: (message: string) => void; onChange?: () => void }) {
+  const [links, setLinks] = useState<UploadRequest[] | null>(null)
+  const [title, setTitle] = useState('')
+  const [message, setMessage] = useState('')
+  const [days, setDays] = useState<number | null>(30)
+  const [password, setPassword] = useState('')
+  const [imagesOnly, setImagesOnly] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState('')
+  const folderId = folder?.id ?? null
+
+  useEffect(() => {
+    if (!open || !folder) return
+    let active = true
+    setLinks(null); setTitle(folder.name); setMessage(''); setPassword(''); setDays(30); setImagesOnly(true); setError('')
+    listRequests(spaceToken).then((all) => { if (active) setLinks(all.filter((link) => link.folderId === folderId)) }).catch(() => { if (active) { setLinks([]); setError('A linkek nem tölthetők be.') } })
+    return () => { active = false }
+  }, [open, folder, folderId, spaceToken])
+
+  const copy = async (link: UploadRequest) => {
+    await copyText(requestUrl(link.token))
+    setCopied(link.id); notify('Link vágólapra másolva')
+    window.setTimeout(() => setCopied(''), 1800)
+  }
+  const create = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!title.trim() || busy) return
+    setBusy(true); setError('')
+    try {
+      const { request } = await createRequest(spaceToken, { title: title.trim(), message: message.trim() || undefined, folderId, password: password || undefined, expiresInDays: days, imagesOnly })
+      setLinks((current) => [request, ...(current ?? [])])
+      setPassword('')
+      await copy(request)
+      onChange?.()
+    } catch (err) { setError(errorMessage(err)) } finally { setBusy(false) }
+  }
+  const revoke = async (link: UploadRequest) => {
+    try { await revokeRequest(spaceToken, link.id); setLinks((current) => current?.filter((item) => item.id !== link.id) ?? null); notify('Link visszavonva'); onChange?.() } catch { notify('A visszavonás nem sikerült.') }
+  }
+
+  return <Modal open={open} onOpenChange={onOpenChange} wide title="Fájlkérő link" description={<>Aki megkapja, feltölthet ide: <span className="text-foreground">„{folder?.name}”</span>. A mappa tartalmát nem látja.</>}>
+    <form onSubmit={create} className="mt-5 rounded-[10px] border border-border bg-[#111419] p-4">
+      <label className="block text-xs font-medium text-muted-foreground">Cím a feltöltő oldalon
+        <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} required className={field} />
+      </label>
+      <label className="mt-3 block text-xs font-medium text-muted-foreground">Üzenet <span className="opacity-70">(nem kötelező)</span>
+        <textarea value={message} onChange={(event) => setMessage(event.target.value)} maxLength={1000} rows={2} placeholder="Pl. Ide töltsétek fel a képeket a hétvégéről." className={`${field} h-auto resize-none py-2 leading-6`} />
+      </label>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="text-xs font-medium text-muted-foreground">Lejárat
+          <select value={days ?? 'never'} onChange={(event) => setDays(event.target.value === 'never' ? null : Number(event.target.value))} className={field}>
+            {expiryOptions.map((option) => <option key={option.label} value={option.days ?? 'never'}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-medium text-muted-foreground">Jelszó
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={4} placeholder="Nincs jelszó" className={field} />
+        </label>
+      </div>
+      <label className="mt-3 flex items-center gap-2.5 text-sm"><input type="checkbox" checked={imagesOnly} onChange={(event) => setImagesOnly(event.target.checked)} className="size-4 accent-[var(--accent)]" /> Csak képek és videók</label>
+      {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+      <button type="submit" disabled={busy || !title.trim() || (password.length > 0 && password.length < 4)} className={`${primaryButton} mt-4 w-full`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Inbox className="size-4" />}Link létrehozása</button>
+    </form>
+
+    <div className="mt-5">
+      <p className="vz-eyebrow">Aktív fájlkérő linkek</p>
+      {links === null ? <div className="mt-3 h-14 animate-pulse rounded-xl bg-secondary" /> : links.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Nincs aktív link ehhez a mappához.</p> : <ul className="mt-3 space-y-2">{links.map((link) => <li key={link.id} className="rounded-[10px] border border-border bg-[#111419] p-3">
+        <p className="mb-2 truncate text-sm">{link.title}</p>
+        <div className="flex items-center gap-2">
+          <input readOnly value={requestUrl(link.token)} onFocus={(event) => event.currentTarget.select()} aria-label="Fájlkérő link" className="h-9 min-w-0 flex-1 rounded-lg bg-secondary px-2.5 font-mono text-xs outline-none" />
+          <button onClick={() => copy(link)} aria-label="Link másolása" className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-secondary">{copied === link.id ? <Check className="size-4 text-accent" /> : <Copy className="size-4" />}</button>
+          <button onClick={() => revoke(link)} aria-label="Link visszavonása" className="flex size-9 shrink-0 items-center justify-center rounded-lg text-destructive hover:bg-destructive/10"><Trash2 className="size-4" /></button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>{formatExpiry(link.expiresAt)}</span>
+          {link.hasPassword && <span className="inline-flex items-center gap-1"><Lock className="size-3" /> Jelszóval védett</span>}
+          {link.imagesOnly && <span>Csak képek</span>}
+          <span>{link.uploadCount} feltöltés</span>
+        </div>
+      </li>)}</ul>}
+    </div>
+    <div className="mt-6 flex justify-end"><Dialog.Close className={secondaryButton}>Kész</Dialog.Close></div>
+  </Modal>
+}
+
+/** Create a protected folder, or manage one the owner made. */
+export function VaultDialog({ open, onOpenChange, vault, onCreated, onUpdated, onDeleted }: { open: boolean; onOpenChange: (open: boolean) => void; vault: SpaceSummary | null; onCreated: (space: SpaceSummary) => void; onUpdated: (space: SpaceSummary) => void; onDeleted: (token: string) => void }) {
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState<'' | 'save' | 'delete'>('')
+  const [error, setError] = useState('')
+  const [armed, setArmed] = useState(false)
+  const nameRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (open) { setName(vault?.name ?? ''); setPassword(''); setConfirm(''); setError(''); setBusy(''); setArmed(false) } }, [open, vault])
+
+  const creating = !vault
+  const mismatch = password.length > 0 && confirm.length > 0 && password !== confirm
+  const tooShort = password.length > 0 && password.length < 6
+  const valid = name.trim().length > 0 && !mismatch && !tooShort && (creating ? password.length >= 6 && confirm === password : password === confirm && (password.length > 0 || name.trim() !== vault.name))
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!valid || busy) return
+    setBusy('save'); setError('')
+    try {
+      if (creating) onCreated((await createVault(name.trim(), password)).space)
+      else onUpdated((await updateVault(vault.token, { ...(name.trim() !== vault.name ? { name: name.trim() } : {}), ...(password ? { password } : {}) })).space)
+      onOpenChange(false)
+    } catch (err) { setError(errorMessage(err)) } finally { setBusy('') }
+  }
+  const remove = async () => {
+    if (!vault) return
+    if (!armed) { setArmed(true); return }
+    setBusy('delete'); setError('')
+    try { await deleteVault(vault.token); onDeleted(vault.token); onOpenChange(false) } catch (err) { setError(errorMessage(err)); setArmed(false) } finally { setBusy('') }
+  }
+
+  return <Modal open={open} onOpenChange={onOpenChange} initialFocus={nameRef} title={creating ? 'Új védett mappa' : 'Védett mappa beállításai'} description={creating ? 'Külön jelszóval nyílik, és nem jelenik meg a keresésben, amíg zárva van.' : undefined}>
+    <form onSubmit={submit}>
+      <label className="mt-5 block text-xs font-medium text-muted-foreground">Név
+        <input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} maxLength={80} autoComplete="off" required className={field} />
+      </label>
+      <label className="mt-3 block text-xs font-medium text-muted-foreground">{creating ? 'Jelszó' : 'Új jelszó'} {!creating && <span className="opacity-70">(üresen hagyva marad a régi)</span>}
+        <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={6} required={creating} className={field} />
+      </label>
+      <label className="mt-3 block text-xs font-medium text-muted-foreground">Jelszó még egyszer
+        <input type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} autoComplete="new-password" required={creating || password.length > 0} className={field} />
+      </label>
+      {(tooShort || mismatch || error) && <p role="alert" className="mt-3 text-sm text-destructive">{error || (tooShort ? 'Legalább 6 karakter legyen.' : 'A két jelszó nem egyezik.')}</p>}
+      {!creating && password && <p className="mt-3 text-xs text-muted-foreground">A jelszócsere után a többi eszközön újra kell nyitni.</p>}
+      <div className="mt-6 flex items-center justify-end gap-2">
+        {!creating && <button type="button" onClick={remove} disabled={!!busy} className={`${buttonBase} mr-auto ${armed ? 'bg-[#e5484d] text-white hover:bg-[#f2555a]' : 'text-[#ff7a6b] hover:bg-destructive/10'}`}>{busy === 'delete' ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}{armed ? 'Biztosan törlöd?' : 'Törlés'}</button>}
+        <Dialog.Close className={secondaryButton}>Mégse</Dialog.Close>
+        <button type="submit" disabled={!valid || !!busy} className={primaryButton}>{busy === 'save' && <Loader2 className="size-4 animate-spin" />}{creating ? 'Létrehozás' : 'Mentés'}</button>
+      </div>
+    </form>
   </Modal>
 }
