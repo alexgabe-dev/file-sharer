@@ -92,7 +92,7 @@ export function registerRequestRoutes(app: FastifyInstance, ctx: RequestContext)
     }
     const id = randomUUID()
     db.prepare('INSERT INTO upload_requests (id, public_id, token, space_id, folder_id, title, message, password_hash, images_only, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, randomUUID(), randomBytes(24).toString('base64url'), found.id, folderId, title, message, passwordHash, body.imagesOnly === false ? 0 : 1, expiresAt, new Date().toISOString())
+      .run(id, randomUUID(), newRequestToken(title, (candidate) => Boolean(db.prepare('SELECT 1 FROM upload_requests WHERE token LIKE ?').get(`%-${candidate.slice(candidate.lastIndexOf('-') + 1)}`))), found.id, folderId, title, message, passwordHash, body.imagesOnly === false ? 0 : 1, expiresAt, new Date().toISOString())
     return reply.code(201).send({ request: response(db.prepare(`${SELECT} WHERE id = ?`).get(id) as RequestRow) })
   })
 
@@ -109,10 +109,17 @@ export function registerRequestRoutes(app: FastifyInstance, ctx: RequestContext)
 
   /** A live request; gone, revoked and expired links all look the same (404). */
   const live = (token: string) => {
-    const row = db.prepare(`${SELECT} WHERE token = ?`).get(token) as RequestRow | undefined
+    const row = (db.prepare(`${SELECT} WHERE token = ?`).get(token) as RequestRow | undefined) ?? bySuffix(token)
     if (!row || row.revoked_at || (row.expires_at && Date.parse(row.expires_at) < Date.now())) throw new ApiError(404, 'REQUEST_NOT_FOUND', 'This link has expired or does not exist.')
     if (!db.prepare('SELECT 1 FROM shared_spaces WHERE id = ?').get(row.space_id)) throw new ApiError(404, 'REQUEST_NOT_FOUND', 'This link has expired or does not exist.')
     return row
+  }
+  // Readable links: only the code at the end matters, so a retyped or shortened title still opens it.
+  const bySuffix = (token: string) => {
+    const code = READABLE_TOKEN.exec(token)?.[1]
+    if (!code) return undefined
+    const row = db.prepare(`${SELECT} WHERE token LIKE ?`).get(`%-${code}`) as RequestRow | undefined
+    return row && READABLE_TOKEN.test(row.token) ? row : undefined
   }
   const granted = (request: FastifyRequest, row: RequestRow) => {
     if (!row.password_hash) return true
@@ -147,4 +154,31 @@ export function registerRequestRoutes(app: FastifyInstance, ctx: RequestContext)
     const folderAlive = row.folder_id ? Boolean(db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL').get(row.folder_id)) : false
     return { id: row.space_id, folderInternalId: folderAlive ? row.folder_id : null, requestId: row.id, uploaderName, imagesOnly: Boolean(row.images_only) }
   })
+}
+
+// ---- Readable link tokens: "barnusrol-k7m3x9qp2a" -----------------------------
+// 10 characters from 31 unambiguous symbols ≈ 49 bits. Enough for an upload-only
+// link (nothing can be read through it), short enough not to look like phishing.
+const CODE_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz'
+const CODE_LENGTH = 10
+export const READABLE_TOKEN = new RegExp(`^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?([${CODE_ALPHABET}]{${CODE_LENGTH}})$`)
+
+export function slugifyTitle(title: string) {
+  const slug = title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  if (slug.length <= 40) return slug || 'feltoltes'
+  // Too long: cut at the last whole word that fits.
+  const head = slug.slice(0, 41)
+  const dash = head.lastIndexOf('-')
+  return dash >= 12 ? head.slice(0, dash) : slug.slice(0, 40)
+}
+
+function randomCode() {
+  // Rejection sampling keeps every symbol equally likely.
+  let out = ''
+  while (out.length < CODE_LENGTH) for (const byte of randomBytes(16)) if (byte < 248 && out.length < CODE_LENGTH) out += CODE_ALPHABET[byte % 31]
+  return out
+}
+
+export function newRequestToken(title: string, taken: (token: string) => boolean) {
+  for (;;) { const token = `${slugifyTitle(title)}-${randomCode()}`; if (!taken(token)) return token }
 }

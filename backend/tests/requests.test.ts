@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { buildServer } from '../src/server'
+import { newRequestToken, READABLE_TOKEN, slugifyTitle } from '../src/uploads/requests'
 import { openDatabase } from '../src/db/database'
 import { migrate } from '../src/db/migrate'
 
@@ -81,6 +82,12 @@ test('file request link: password, images only, upload into its folder, nothing 
   assert.equal(request.imagesOnly, true)
   assert.equal(request.folderName, 'Tőletek')
   const base = `/api/v1/public/requests/${request.token}`
+  assert.match(request.token, /^kepek-barnusrol-[2-9a-z]{10}$/)
+  // Only the code matters: another slug, or none, opens the same link; a wrong code does not.
+  const code = request.token.slice(request.token.lastIndexOf('-') + 1)
+  assert.equal((await publicCall(app, 'GET', `/api/v1/public/requests/barnus-${code}`)).statusCode, 401)
+  assert.equal((await publicCall(app, 'GET', `/api/v1/public/requests/${code}`)).statusCode, 401)
+  assert.equal((await publicCall(app, 'GET', `/api/v1/public/requests/kepek-barnusrol-${code.replace(/.$/, (c) => (c === '2' ? '3' : '2'))}`)).statusCode, 404)
 
   // Locked vault does not matter for the uploader, but the link password does.
   await owner.call('POST', `/api/v1/spaces/${VAULT}/lock`, {})
@@ -166,4 +173,15 @@ test('owner-created protected folders: own password, hidden from the shared pass
   assert.equal(deleted.statusCode, 200, deleted.body)
   assert.ok(!(await owner.call('GET', '/api/v1/spaces')).json().some((space: { token: string }) => space.token === token))
   await app.close()
+})
+
+test('request links read like words and open by their code alone', async () => {
+
+  assert.equal(slugifyTitle('Képek Barnusról!'), 'kepek-barnusrol')
+  assert.equal(slugifyTitle('Ünnepi fotók 2026 — tűzijáték, őszi séta és még sok minden más'), 'unnepi-fotok-2026-tuzijatek-oszi-seta-es')
+  assert.equal(slugifyTitle('🎉🎉'), 'feltoltes')
+  const token = newRequestToken('Barnusról', () => false)
+  assert.match(token, /^barnusrol-[2-9a-z]{10}$/)
+  assert.ok(READABLE_TOKEN.test(token))
+  assert.ok(!READABLE_TOKEN.test('HAqRUUKLnBYjKrJZWo6IBhBMaAQ_pzxc'))
 })
