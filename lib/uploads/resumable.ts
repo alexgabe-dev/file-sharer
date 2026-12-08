@@ -56,7 +56,11 @@ export class ResumableUpload {
 
   async start() {
     try {
+      this.callbacks.onStatus('preparing')
       await this.resolveSession()
+      if (this.cancelled) return
+      // Without this the row kept saying "Várakozik" while its bar was already moving.
+      if (!this.paused) this.callbacks.onStatus('uploading')
       while (!this.cancelled) {
         if (this.paused) {
           await this.waitForResume()

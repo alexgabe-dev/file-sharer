@@ -84,7 +84,10 @@ export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPau
   const percent = total ? Math.round((done / total) * 100) : 0
   const uploading = items.some((item) => item.status === 'uploading' || item.status === 'queued' || item.status === 'preparing')
   const paused = items.filter((item) => item.status === 'paused').length
-  const title = active > 0 ? `${active} feltöltés folyamatban` : paused > 0 ? `${paused} feltöltés szüneteltetve` : failed > 0 ? `${failed} feltöltés sikertelen` : 'Feltöltés kész'
+  const reselect = items.filter((item) => item.status === 'reselect').length
+  const main = active > 0 ? `${active} feltöltés folyamatban` : paused > 0 ? `${paused} feltöltés szüneteltetve` : failed > 0 ? `${failed} feltöltés sikertelen` : 'Feltöltés kész'
+  // Every row is accounted for in the heading: "8 szüneteltetve · 1 újra kiválasztandó".
+  const title = reselect > 0 && (active > 0 || paused > 0) ? `${main} · ${reselect} újra kiválasztandó` : main
   const remaining = total - done
   const eta = rate > 0 && active > 0 ? remaining / rate : 0
   const status = (item: UploadItem) => ({ queued: 'Várakozik', preparing: 'Előkészítés', uploading: `${item.progress}%`, paused: 'Szüneteltetve', finalizing: 'Véglegesítés', processing: 'Feldolgozás', complete: 'Kész', failed: 'Sikertelen', cancelled: 'Megszakítva', reselect: 'Válaszd ki újra' }[item.status])

@@ -104,7 +104,7 @@ test('successful upload persists immediately then processes to ready with a thum
   await app.close()
 })
 
-test('duplicate filenames are stored independently', async () => {
+test('duplicate filenames are stored independently, numbered', async () => {
   const { app, token } = setup()
   await app.ready()
   const first = await upload(app, token, { filename: 'dup.jpg', mimetype: 'image/jpeg', data: JPEG })
@@ -112,6 +112,11 @@ test('duplicate filenames are stored independently', async () => {
   assert.equal(first.statusCode, 201)
   assert.equal(second.statusCode, 201)
   assert.notEqual(first.json().file.id, second.json().file.id)
+  // Both are kept; the second one gets a numbered name instead of an identical twin.
+  assert.equal(first.json().file.name, 'dup.jpg')
+  assert.equal(second.json().file.name, 'dup (2).jpg')
+  const third = await upload(app, token, { filename: 'dup.jpg', mimetype: 'image/jpeg', data: JPEG })
+  assert.equal(third.json().file.name, 'dup (3).jpg')
   await app.close()
 })
 

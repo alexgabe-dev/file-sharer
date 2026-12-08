@@ -222,7 +222,7 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
       if (!mimeType) throw new ApiError(400, 'INVALID_FILE_TYPE', 'This file type is not supported.')
       if (found.imagesOnly && !isMedia(mimeType)) throw new ApiError(400, 'IMAGES_ONLY', 'Only photos and videos can be uploaded here.')
 
-      const { publicId } = finalizeUploadedFile({
+      const { publicId, name: storedName } = finalizeUploadedFile({
         db, storage, settings, processingQueue,
         spaceId: found.id,
         folderInternalId: session.folder_id,
@@ -236,7 +236,7 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
       if (session.request_id) db.prepare('UPDATE upload_requests SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(new Date().toISOString(), session.request_id)
       // One log row per person and burst: "Kati uploaded 12 files through »Képek Barnusról«".
       const viaRequest = session.request_id ? db.prepare('SELECT title FROM upload_requests WHERE id = ?').get(session.request_id) as { title: string } | undefined : undefined
-      logActivity(db, viaRequest ? { actor: 'request', name: session.uploader_name } : actorOf(request), { action: 'upload', spaceId: found.id, target: session.original_name, detail: viaRequest?.title ?? null }, request.ip)
+      logActivity(db, viaRequest ? { actor: 'request', name: session.uploader_name } : actorOf(request), { action: 'upload', spaceId: found.id, target: storedName, detail: viaRequest?.title ?? null }, request.ip)
 
       storage.removeSessionDir(session.id)
       return { file: fileResponseFor(publicId) }
