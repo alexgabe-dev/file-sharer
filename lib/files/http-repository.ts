@@ -4,23 +4,28 @@ import { apiFileToShared } from './api-file'
 import type { FileSpaceRepository } from './repository'
 import type { Folder, SharedFile } from './types'
 
-const toFolder = (folder: ApiFolder): Folder => ({ id: folder.id, name: folder.name, tone: 'bg-[#e9e6ef]' })
+export const toFolder = (folder: ApiFolder): Folder => ({ id: folder.id, name: folder.name, tone: 'bg-[#e9e6ef]', parentId: folder.parentId ?? null, starred: Boolean(folder.starred), updatedAt: Date.parse(folder.updatedAt ?? folder.createdAt), deletedAt: folder.deletedAt ? Date.parse(folder.deletedAt) : undefined })
 
 export class HttpFileSpaceRepository implements FileSpaceRepository {
   private files: SharedFile[] = []
   private trash: SharedFile[] = []
   private folders: Folder[] = []
+  private trashFolders: Folder[] = []
 
-  constructor(private token: string) {}
+  /** `drive` also loads trashed folders (nested-folder UI). */
+  constructor(private token: string, private options: { drive?: boolean } = {}) {}
 
   async load() {
-    const [, folders, files, trash] = await Promise.all([
-      apiGet<ApiSpace>(`/api/v1/spaces/${encodeURIComponent(this.token)}`),
-      apiGet<ApiFolder[]>(`/api/v1/spaces/${encodeURIComponent(this.token)}/folders`),
-      apiGet<ApiFile[]>(`/api/v1/spaces/${encodeURIComponent(this.token)}/files`),
-      apiGet<ApiFile[]>(`/api/v1/spaces/${encodeURIComponent(this.token)}/trash`),
+    const base = `/api/v1/spaces/${encodeURIComponent(this.token)}`
+    const [, folders, files, trash, trashFolders] = await Promise.all([
+      apiGet<ApiSpace>(base),
+      apiGet<ApiFolder[]>(`${base}/folders`),
+      apiGet<ApiFile[]>(`${base}/files`),
+      apiGet<ApiFile[]>(`${base}/trash`),
+      this.options.drive ? apiGet<ApiFolder[]>(`${base}/trash/folders`) : Promise.resolve([] as ApiFolder[]),
     ])
     this.folders = [{ id: 'all', name: 'All files', tone: 'bg-secondary' }, ...folders.map(toFolder)]
+    this.trashFolders = trashFolders.map(toFolder)
     this.files = files.map((file) => apiFileToShared(this.token, file))
     this.trash = trash.map((file) => apiFileToShared(this.token, file))
   }
@@ -37,6 +42,7 @@ export class HttpFileSpaceRepository implements FileSpaceRepository {
   listFiles = () => [...this.files]
   listTrash = () => [...this.trash]
   listFolders = () => [...this.folders]
+  listTrashFolders = () => [...this.trashFolders]
 
   async createFolder(name: string) {
     const response = await apiJson<{ folder: ApiFolder }>(`/api/v1/spaces/${encodeURIComponent(this.token)}/folders`, { body: { name } })

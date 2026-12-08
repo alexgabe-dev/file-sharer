@@ -30,7 +30,18 @@ export const config = {
   accessPassword: process.env.ACCESS_PASSWORD ?? '',
   sessionTtlDays: numberFrom('SESSION_TTL_DAYS', 30),
   sessionCookieName: required('SESSION_COOKIE_NAME', 'barnus_session'),
+  // Comma-separated; the domain the request host belongs to is used, so one API
+  // can serve several frontends (e.g. barnus.vizitor.hu and tarhely.vizitor.hu).
   sessionCookieDomain: process.env.SESSION_COOKIE_DOMAIN ?? '',
+  // Owner (full drive) password. Prefer the bcrypt hash; plaintext is dev-only.
+  ownerPasswordHash: process.env.OWNER_PASSWORD_HASH ?? '',
+  ownerPassword: process.env.OWNER_PASSWORD ?? '',
+  // The owner's private drive space, created on startup when set.
+  driveSpaceToken: process.env.DRIVE_SPACE_TOKEN ?? '',
+  driveSpaceName: process.env.DRIVE_SPACE_NAME ?? 'Saját meghajtó',
+  // A space that the legacy shared password unlocks (e.g. the Barnus album).
+  // The owner sees it as a locked folder that must be unlocked with that password.
+  vaultSpaceToken: process.env.VAULT_SPACE_TOKEN ?? '',
   authRateLimitMax: numberFrom('AUTH_RATE_LIMIT_MAX', 5),
   authRateLimitWindowMs: numberFrom('AUTH_RATE_LIMIT_WINDOW_MS', 60 * 1000),
   // Internal test/dev switch; production always enforces auth.
@@ -41,6 +52,8 @@ export const config = {
   maxFilesPerSpace: numberFrom('MAX_FILES_PER_SPACE', 10000),
   maxSpaceStorageBytes: numberFrom('MAX_SPACE_STORAGE_BYTES', 10 * 1024 * 1024 * 1024),
   uploadConcurrency: numberFrom('UPLOAD_CONCURRENCY', 3),
+  // Drive mode accepts any file type; unknown types are always served as downloads.
+  allowAnyFileType: (process.env.ALLOW_ANY_FILE_TYPE ?? 'true') !== 'false',
 
   // Resumable/chunked uploads.
   uploadChunkSizeBytes: numberFrom('UPLOAD_CHUNK_SIZE_BYTES', 8 * 1024 * 1024),

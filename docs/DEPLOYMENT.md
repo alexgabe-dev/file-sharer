@@ -72,6 +72,40 @@ If neither `ACCESS_PASSWORD_HASH` nor `ACCESS_PASSWORD` is set, the backend stil
 
 The session cookie is `HttpOnly`, `Secure` (over HTTPS), `SameSite=Lax`, `Path=/`, and scoped to `SESSION_COOKIE_DOMAIN` (`.barnus.vizitor.hu`), which both `barnus.vizitor.hu` and `api.barnus.vizitor.hu` share. A separate non-HttpOnly `barnus_csrf` cookie carries the double-submit CSRF token; state-changing requests must echo it in `X-CSRF-Token`. Sessions are stored server-side in SQLite (`access_sessions`, token hashed with SHA-256); expired/revoked sessions are rejected and swept by maintenance. Logins are rate-limited per IP (`AUTH_RATE_LIMIT_MAX` per `AUTH_RATE_LIMIT_WINDOW_MS`).
 
+## Tárhely (tarhely.vizitor.hu)
+
+The same repository serves a second frontend: a private drive with nested folders, share links and the barnus space as a password-protected folder. One backend serves both.
+
+Backend (`backend/.env`):
+
+```ini
+OWNER_PASSWORD_HASH=$2b$12$...            # owner password, bcrypt
+DRIVE_SPACE_TOKEN=<32 random chars>       # created at startup
+VAULT_SPACE_TOKEN=<existing barnus space token>
+ACCESS_PASSWORD_HASH=$2b$12$...           # unchanged barnus password
+SESSION_COOKIE_DOMAIN=.barnus.vizitor.hu,.tarhely.vizitor.hu
+FRONTEND_ORIGIN=https://barnus.vizitor.hu,https://tarhely.vizitor.hu
+```
+
+Generate a token with `node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"`.
+
+Access rules:
+
+- Owner password: full access to the drive, share links, and the protected folder after unlocking it (per session) with the barnus password.
+- Barnus password: only the barnus space, exactly as before. `barnus.vizitor.hu` and the `/f/<slug>` links keep working.
+- Share links (`/share/<token>`): one file or folder, optional password, expiry, download toggle, revocable.
+
+DNS + nginx: point `tarhely.vizitor.hu` to Vercel and `api.tarhely.vizitor.hu` to the VPS; add `api.tarhely.vizitor.hu` to `server_name` and the TLS certificate (`certbot --nginx -d api.barnus.vizitor.hu -d api.tarhely.vizitor.hu`).
+
+Vercel: a second project from this repository with
+
+```ini
+NEXT_PUBLIC_APP_MODE=drive
+NEXT_PUBLIC_API_BASE_URL=https://api.tarhely.vizitor.hu
+```
+
+Drive mode sends `noindex`, `no-referrer`, HSTS and a strict CSP, serves `robots.txt` with `Disallow: /`, and has no analytics.
+
 ## File slugs
 
 Every file receives a permanent, URL-safe slug (e.g. `balaton-2024-7k3m9x`) that powers the canonical frontend URL `https://barnus.vizitor.hu/f/<slug>`. Slugs are generated server-side, are unique, never expose internal IDs, and are immutable. `backend:migrate` also backfills slugs for pre-existing files (idempotent).

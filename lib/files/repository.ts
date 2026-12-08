@@ -6,6 +6,7 @@ export interface FileSpaceRepository {
   listFiles(): SharedFile[]
   listTrash(): SharedFile[]
   listFolders(): Folder[]
+  listTrashFolders?(): Folder[]
   createFolder(name: string): Promise<Folder>
   uploadFile(file: File, folderId: string | null, onProgress: (progress: number) => void, signal?: AbortSignal): Promise<SharedFile>
   deleteFiles(ids: string[]): Promise<SharedFile[]>
