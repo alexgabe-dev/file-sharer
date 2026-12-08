@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Keyboard, Link2, List, Menu, Scissors, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Info, Keyboard, Link2, List, Menu, Scissors, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react'
 import { useFileSpace } from '@/lib/files/use-file-space'
 import type { Folder, SharedFile } from '@/lib/files/types'
 import { downloadFile } from '@/lib/files/share'
@@ -17,6 +17,7 @@ import { keyLabels, useIsMac } from '@/lib/drive/keys'
 import { FileCard, fileKey, FolderCard, folderKey, ListRow } from './items'
 import { FileGlyph, FolderGlyph } from './file-icon'
 import { Peek } from './peek'
+import { DetailsPanel, type DetailsTarget } from './details'
 
 type SortKey = 'name' | 'modified' | 'size'
 type Nav = { section: Section; folderId: string | null }
@@ -57,6 +58,9 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const [viewerId, setViewerId] = useState<string | null>(null)
   const [usage, setUsage] = useState<Usage | null>(null)
   const [shares, setShares] = useState<ShareLink[] | null>(null)
+  const [details, setDetailsState] = useState(false)
+  useEffect(() => { setDetailsState(window.localStorage.getItem('vz-details') === '1') }, [])
+  const setDetails = useCallback((value: boolean | ((current: boolean) => boolean)) => setDetailsState((current) => { const next = typeof value === 'function' ? value(current) : value; window.localStorage.setItem('vz-details', next ? '1' : '0'); return next }), [])
   const [toast, setToast] = useState<ToastState | null>(null)
   const [drawer, setDrawer] = useState(false)
   const [dragOver, setDragOver] = useState(false)
@@ -109,7 +113,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const refreshUsage = useCallback(() => { getUsage(token).then(setUsage).catch(() => {}) }, [token])
   useEffect(() => { refreshUsage() }, [refreshUsage, space.files.length, space.trash.length])
   const refreshShares = useCallback(() => { if (isOwner) listShares(token).then(setShares).catch(() => setShares([])) }, [isOwner, token])
-  useEffect(() => { if (nav.section === 'shared') refreshShares() }, [nav.section, refreshShares])
+  useEffect(() => { if (nav.section === 'shared' || (details && !dialog)) refreshShares() }, [nav.section, refreshShares, details, dialog])
 
   const sync = useCallback(async () => { await reload(); refreshUsage() }, [reload, refreshUsage])
 
@@ -305,9 +309,10 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       const first = single
       if (first) entries.push({ label: 'Ugrás a helyére', icon: FolderInput, onSelect: () => setNav({ section: 'drive', folderId: first.kind === 'folder' ? first.folder.parentId ?? null : (first.file.folderId === 'all' ? null : first.file.folderId) }, keys[0]) })
     }
+    entries.push({ label: 'Részletek', icon: Info, onSelect: () => setDetails(true), shortcut: 'I' })
     entries.push('separator', { label: 'Kukába helyezés', icon: Trash2, danger: true, onSelect: () => trashKeys(keys), shortcut: K.del })
     return entries
-  }, [resolve, inTrash, restoreKeys, openItem, download, isOwner, startShare, toggleStar, searching, nav.section, setNav, trashKeys, K.mod, mac, notify])
+  }, [resolve, inTrash, restoreKeys, openItem, download, isOwner, startShare, toggleStar, searching, nav.section, setNav, trashKeys, K.mod, notify, setDetails])
 
   const createEntries = useMemo<MenuEntry[]>(() => [
     { label: 'Új mappa', icon: FolderPlus, onSelect: () => setDialog({ type: 'newFolder' }), shortcut: `${K.shift}N` },
@@ -454,6 +459,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
         if (ids.length + folderIds.length > 0) void run(() => moveItems(token, ids, folderIds, target), `${ids.length + folderIds.length} elem áthelyezve`)
         return
       }
+      if (!mod && !event.altKey && lower === 'i' && !event.shiftKey) { setDetails((value) => !value); return }
       if (!mod && !event.altKey && lower === 'v' && !event.shiftKey) { const value = view === 'list' ? 'grid' : 'list'; withTransition(() => setView(value)); window.localStorage.setItem('vz-view', value); return }
       if (event.key === 'Backspace' && keys.length === 0) { event.preventDefault(); goUp(); return }
       const arrows: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
@@ -489,7 +495,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [dialog, viewerId, menu, orderedKeys, selected, inTrash, trashKeys, resolve, openItem, toggleStar, view, focusKey, nav, folderById, setNav, cut, isOwner, notify, K.mod, searching, run, token])
+  }, [dialog, viewerId, menu, orderedKeys, selected, inTrash, trashKeys, resolve, openItem, toggleStar, view, focusKey, nav, folderById, setNav, cut, isOwner, notify, K.mod, searching, run, token, setDetails])
 
   // "Ugrás a helyére": select and show the item once the target folder has rendered.
   useEffect(() => {
@@ -612,6 +618,58 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
 
   const sortIcon = (key: SortKey) => sortKey === key ? (sortDesc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />) : null
 
+  // Closing the tab mid-upload: ask first (paused uploads survive a reload anyway).
+  const uploadsRunning = space.queue.some((item) => ['queued', 'preparing', 'uploading', 'finalizing'].includes(item.status))
+  useEffect(() => {
+    if (!uploadsRunning) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault() }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [uploadsRunning])
+
+  // Browser tab title follows the open folder / view.
+  const tabTitle = searching ? `„${query.trim()}”` : nav.section === 'drive' ? (nav.folderId ? folderById.get(nav.folderId)?.name : undefined) ?? (summary.kind === 'drive' ? 'Saját meghajtó' : summary.name) : { starred: 'Csillagozott', recent: 'Legutóbbiak', shared: 'Megosztott linkek', trash: 'Kuka', drive: '' }[nav.section]
+  useEffect(() => { document.title = `${tabTitle} – vizitor tárhely` }, [tabTitle])
+
+  // ---- Details panel target: the selection, else the open folder --------------
+  const detailsTarget = useMemo<{ target: DetailsTarget; location: string | null; parent: string | null | undefined; item: Item | null } | null>(() => {
+    if (!details) return null
+    const keys = [...selected]
+    const folderStats = (folderId: string | null) => {
+      let files = 0, subfolders = 0, bytes = 0
+      const stack: Array<string | null> = [folderId]
+      while (stack.length) {
+        const id = stack.pop()!
+        for (const file of filesByFolder.get(id) ?? []) { files++; bytes += file.sizeBytes }
+        for (const child of childFolders.get(id) ?? []) { subfolders++; stack.push(child.id) }
+      }
+      return { files, folders: subfolders, bytes }
+    }
+    if (keys.length > 1) {
+      let bytes = 0
+      for (const key of keys) { const item = resolve(key); if (item?.kind === 'file') bytes += item.file.sizeBytes; else if (item) bytes += folderStats(item.folder.id).bytes }
+      return { target: { kind: 'many', count: keys.length, bytes }, location: null, parent: undefined, item: null }
+    }
+    const item = keys.length === 1 ? resolve(keys[0]) : null
+    if (item?.kind === 'file') { const parent = item.file.folderId === 'all' ? null : item.file.folderId; return { target: { kind: 'file', file: item.file }, location: pathOf(parent), parent, item } }
+    if (item?.kind === 'folder') { const parent = item.folder.parentId ?? null; return { target: { kind: 'folder', folder: item.folder, ...folderStats(item.folder.id) }, location: pathOf(parent), parent, item } }
+    if (nav.section !== 'drive' || searching) return null
+    const open = nav.folderId ? folderById.get(nav.folderId) : undefined
+    const folder: Folder = open ?? { id: 'root', name: summary.kind === 'drive' ? 'Saját meghajtó' : summary.name, tone: '' }
+    return { target: { kind: 'folder', folder, ...folderStats(nav.folderId) }, location: open ? pathOf(open.parentId ?? null) : null, parent: open ? open.parentId ?? null : undefined, item: open ? { kind: 'folder', folder: open } : null }
+  }, [details, selected, resolve, filesByFolder, childFolders, pathOf, nav, searching, folderById, summary])
+  const detailsLinks = useMemo(() => {
+    if (!detailsTarget?.item || !isOwner) return null
+    if (shares === null) return []
+    const item = detailsTarget.item
+    return shares.filter((link) => item.kind === 'file' ? link.kind === 'file' && link.targetId === item.file.id : link.kind === 'folder' && link.targetId === item.folder.id)
+  }, [detailsTarget, shares, isOwner])
+  const copyLink = useCallback(async (link: ShareLink) => { try { await navigator.clipboard.writeText(shareUrl(link.token)); notify('Link vágólapra másolva') } catch { window.prompt('Link másolása:', shareUrl(link.token)) } }, [notify])
+  const detailsPanel = details ? (detailsTarget ? <DetailsPanel target={detailsTarget.target} location={detailsTarget.location} links={detailsLinks}
+    onLocation={detailsTarget.parent !== undefined && (nav.section !== 'drive' || searching || (detailsTarget.parent ?? null) !== nav.folderId) ? () => setNav({ section: 'drive', folderId: detailsTarget.parent ?? null }, detailsTarget.item ? (detailsTarget.item.kind === 'file' ? fileKey(detailsTarget.item.file.id) : folderKey(detailsTarget.item.folder.id)) : undefined) : undefined}
+    onShare={isOwner && detailsTarget.item && !inTrash ? () => startShare(detailsTarget.item!) : undefined} onCopy={copyLink} onClose={() => setDetails(false)} />
+    : <div className="flex h-full flex-col"><header className="flex h-16 items-center justify-between border-b border-[#ffffff0d] px-5"><h2 className="vz-eyebrow">Részletek</h2><button onClick={() => setDetails(false)} aria-label="Részletek bezárása" className="flex size-8 items-center justify-center rounded-full text-[#7d878e] hover:bg-[#ffffff0d]"><X className="size-4" /></button></header><p className="p-5 text-sm text-[#7d878e]">Jelölj ki egy elemet.</p></div>) : null
+
   if (space.remoteError) return <main className="flex min-h-dvh items-center justify-center p-6 text-center"><div><h1 className="vz-title text-4xl">A tárhely nem érhető el</h1><button onClick={() => window.location.reload()} className="vz-btn vz-btn-orange mt-6">Újratöltés</button></div></main>
 
   return <div className="flex min-h-dvh bg-[#0c0e11] text-[#f1f1ec]">
@@ -619,7 +677,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-[#ffffff0d] bg-[#0c0e11] lg:block">{sidebar}</aside>
     {drawer && <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigáció"><button aria-label="Bezárás" onClick={() => setDrawer(false)} className="absolute inset-0 bg-black/60" /><aside className="absolute inset-y-0 left-0 w-[min(18rem,85vw)] border-r border-[#ffffff12] bg-[#0c0e11] shadow-2xl">{sidebar}</aside></div>}
 
-    <main className="min-w-0 flex-1" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+    <main className="min-w-0 flex-1" data-details={details || undefined} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       {/* Top bar */}
       <header className="sticky top-0 z-30 border-b border-[#ffffff0d] bg-[#0c0e11]/90 backdrop-blur-xl">
         <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-10">
@@ -666,6 +724,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
                 {breadcrumb.map((folder, index) => <span key={folder.id} className="flex shrink-0 items-center"><span className="mx-1 text-[#5c656c]">›</span><button data-crumb={folder.id} onClick={() => setNav({ section: 'drive', folderId: folder.id })} aria-current={index === breadcrumb.length - 1 ? 'page' : undefined} className={`rounded-[4px] px-1.5 py-0.5 transition hover:text-[#ff5c35] ${index === breadcrumb.length - 1 ? 'text-[#f1f1ec]' : ''} ${dropKey === folderKey(folder.id) ? 'bg-[#ff5c3526] text-[#ff5c35]' : ''}`}>{folder.name}</button></span>)}
               </> : <span className="truncate px-1.5">{searching ? `„${query.trim()}”` : sectionTitle.toLowerCase()}</span>}
             </nav>
+            <button onClick={() => setDetails((value) => !value)} aria-label="Részletek" title="Részletek (I)" aria-pressed={details} className={`flex size-9 shrink-0 items-center justify-center rounded-[6px] border transition ${details ? 'border-[#ff5c3540] bg-[#ff5c351f] text-[#ff5c35]' : 'border-[#ffffff12] bg-[#0c0e11] text-[#7d878e] hover:text-[#f1f1ec]'}`}><Info className="size-4" /></button>
             <div className="flex shrink-0 rounded-[6px] border border-[#ffffff12] bg-[#0c0e11] p-0.5" role="group" aria-label="Nézet">
               <button onClick={() => setViewPref('list')} aria-label="Lista" title="Lista" aria-pressed={view === 'list'} className={`flex size-8 items-center justify-center rounded-[4px] transition ${view === 'list' ? 'bg-[#ff5c351f] text-[#ff5c35]' : 'text-[#7d878e] hover:text-[#f1f1ec]'}`}><List className="size-4" /></button>
               <button onClick={() => setViewPref('grid')} aria-label="Rács" title="Rács" aria-pressed={view === 'grid'} className={`flex size-8 items-center justify-center rounded-[4px] transition ${view === 'grid' ? 'bg-[#ff5c351f] text-[#ff5c35]' : 'text-[#7d878e] hover:text-[#f1f1ec]'}`}><Grid2X2 className="size-4" /></button>
@@ -705,14 +764,17 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       {/* Mobile create button */}
       {!inTrash && nav.section !== 'shared' && <button onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenu({ at: { x: rect.right - 230, y: rect.top - 190 }, entries: createEntries }) }} aria-label="Új" className="fixed bottom-6 right-5 z-30 flex size-14 items-center justify-center rounded-full bg-[#ff5c35] text-[#1c1612] shadow-[0_12px_40px_-8px_#ff5c3580] transition active:scale-95 sm:hidden" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}><Plus className="size-6" strokeWidth={2.25} /></button>}
     </main>
+    {/* Details: docked on wide screens, sliding sheet on smaller ones */}
+    {details && <aside aria-label="Részletek" className="vz-details sticky top-0 hidden h-dvh w-80 shrink-0 border-l border-[#ffffff0d] bg-[#0e1014] xl:block">{detailsPanel}</aside>}
+    {details && <div className="fixed inset-y-0 right-0 z-[55] w-[min(20rem,90vw)] border-l border-[#ffffff12] bg-[#0e1014] shadow-[0_0_60px_#000] xl:hidden vz-details-sheet">{detailsPanel}</div>}
 
     <input ref={fileInput} type="file" multiple className="sr-only" tabIndex={-1} onChange={(event) => { if (event.target.files?.length) void uploadTree(Array.from(event.target.files).map((file) => ({ file, dirs: [] })), uploadTarget); event.target.value = '' }} />
     <input ref={folderInput} type="file" multiple className="sr-only" tabIndex={-1} {...{ webkitdirectory: '', directory: '' }} onChange={(event) => { if (event.target.files?.length) void uploadTree(collectFromInput(event.target.files), uploadTarget); event.target.value = '' }} />
     <input ref={reselectInput} type="file" className="sr-only" tabIndex={-1} onChange={(event) => { const file = event.target.files?.[0]; const target = reselectTarget.current; reselectTarget.current = null; if (file && target) void space.reselectFile(target, file).catch(() => {}); event.target.value = '' }} />
 
-    <UploadPanel items={space.queue} onCancel={space.cancelUpload} onRetry={space.retryUpload} onPause={space.pauseUpload} onResume={space.resumeUpload} onReselect={(id) => { reselectTarget.current = id; reselectInput.current?.click() }} onClearFinished={() => space.queue.forEach((item) => space.cancelUpload(item.id))} />
+    <UploadPanel items={space.queue} onCancel={space.cancelUpload} onRetry={space.retryUpload} onPause={space.pauseUpload} onResume={space.resumeUpload} onPauseAll={space.pauseAll} onResumeAll={space.resumeAll} onReselect={(id) => { reselectTarget.current = id; reselectInput.current?.click() }} onClearFinished={() => space.queue.forEach((item) => space.cancelUpload(item.id))} />
     <ContextMenu at={menu?.at ?? null} entries={menu?.entries ?? []} onClose={() => setMenu(null)} />
-    {selection.count > 0 && <div role="toolbar" aria-label="Kijelölt elemek" className="vz-selbar fixed bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#ffffff14] bg-[#161a20f2] p-1.5 pl-2 shadow-[0_18px_50px_-12px_#000000cc] backdrop-blur-md lg:left-[calc(50%+8rem)]">
+    {selection.count > 0 && !viewerId && <div role="toolbar" aria-label="Kijelölt elemek" className={`vz-selbar fixed bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#ffffff14] bg-[#161a20f2] p-1.5 pl-2 shadow-[0_18px_50px_-12px_#000000cc] backdrop-blur-md lg:left-[calc(50%+8rem)] ${details ? 'xl:left-[calc(50%-2rem)]' : ''}`}>
       <button onClick={() => setSelected(new Set())} aria-label="Kijelölés megszüntetése" title="Kijelölés megszüntetése (Esc)" className="flex size-9 items-center justify-center rounded-full text-[#a8aeb2] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]"><X className="size-4" /></button>
       <span className="whitespace-nowrap px-2 text-sm tabular-nums" title={selectedBytes > 0 ? formatBytes(selectedBytes) : undefined}><span className="text-[#ff5c35]">{selection.count}</span> kijelölve</span>
       <span className="mx-1.5 h-5 w-px bg-[#ffffff14]" aria-hidden />
@@ -759,7 +821,7 @@ function shortcutGroups(K: ReturnType<typeof keyLabels>, mac: boolean): Shortcut
   return [
     { title: 'Navigáció', items: [[['↑↓←→'], 'Mozgás a kijelöltből'], [['↵'], 'Megnyitás'], [[mac ? '⌫' : 'Backspace'], 'Szülőmappa (ha nincs kijelölés)'], [['/'], 'Keresés'], [['V'], 'Lista / rács nézet']] },
     { title: 'Kijelölés', items: [[[`${K.mod}A`], 'Összes kijelölése'], [[`${K.shift}↑↓`], 'Kijelölés bővítése'], [['Klikk'], 'Hozzáadás / elvétel'], [['Esc'], 'Kijelölés megszüntetése']] },
-    { title: 'Műveletek', items: [[['Space'], 'Gyorsnézet'], [[mac ? '⌥' : 'Alt'], 'Kép előnézet (tartsd)'], [['F2'], 'Átnevezés'], [[`${K.mod}X`, `${K.mod}V`], 'Kivágás és beillesztés'], [['S'], 'Csillagozás'], [[K.del], 'Kukába'], [['U'], 'Feltöltés'], [[`${K.shift}N`], 'Új mappa']] },
+    { title: 'Műveletek', items: [[['Space'], 'Gyorsnézet'], [[mac ? '⌥' : 'Alt'], 'Kép előnézet (tartsd)'], [['F2'], 'Átnevezés'], [['I'], 'Részletek panel'], [[`${K.mod}X`, `${K.mod}V`], 'Kivágás és beillesztés'], [['S'], 'Csillagozás'], [[K.del], 'Kukába'], [['U'], 'Feltöltés'], [[`${K.shift}N`], 'Új mappa']] },
     { title: 'Gyorsnézet', items: [[['←', '→'], 'Előző / következő'], [['Space', 'Esc'], 'Bezárás']] },
   ]
 }

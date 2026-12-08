@@ -278,3 +278,6 @@ html.vz .confirm-pop, html.vz .drive-menu { background: #161a20; border-color: #
 .vz-peek { animation: vz-peek-in .14s cubic-bezier(.2,.8,.2,1); transform-origin: left center; }
 @media (prefers-reduced-motion: reduce) { .vz-peek { animation: none; } }
 html.vz [role='dialog']:focus-visible { outline: none; }
+@keyframes vz-sheet-in { from { translate: 100% 0; } }
+.vz-details-sheet { animation: vz-sheet-in .2s cubic-bezier(.2,.8,.2,1); }
+@media (prefers-reduced-motion: reduce) { .vz-details-sheet { animation: none; } }

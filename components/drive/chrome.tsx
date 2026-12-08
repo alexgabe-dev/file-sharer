@@ -61,21 +61,27 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
 
 // ---- Upload panel (bottom-right, collapsible) ----------------------------------
 
-export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onReselect, onClearFinished }: { items: UploadItem[]; onCancel: (id: string) => void; onRetry: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void; onReselect: (id: string) => void; onClearFinished: () => void }) {
+export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPauseAll, onResumeAll, onReselect, onClearFinished }: { items: UploadItem[]; onCancel: (id: string) => void; onRetry: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void; onPauseAll: () => void; onResumeAll: () => void; onReselect: (id: string) => void; onClearFinished: () => void }) {
   const [collapsed, setCollapsed] = useState(false)
+  const rate = useUploadRate(items)
   if (items.length === 0) return null
   const total = items.reduce((sum, item) => sum + item.sizeBytes, 0)
   const done = items.reduce((sum, item) => sum + (item.sizeBytes * item.progress) / 100, 0)
   const active = items.filter((item) => ['queued', 'preparing', 'uploading', 'finalizing', 'processing'].includes(item.status)).length
   const failed = items.filter((item) => item.status === 'failed' || item.status === 'reselect').length
   const percent = total ? Math.round((done / total) * 100) : 0
-  const title = active > 0 ? `${active} feltöltés folyamatban` : failed > 0 ? `${failed} feltöltés sikertelen` : 'Feltöltés kész'
+  const uploading = items.some((item) => item.status === 'uploading' || item.status === 'queued' || item.status === 'preparing')
+  const paused = items.filter((item) => item.status === 'paused').length
+  const title = active > 0 ? `${active} feltöltés folyamatban` : paused > 0 ? `${paused} feltöltés szüneteltetve` : failed > 0 ? `${failed} feltöltés sikertelen` : 'Feltöltés kész'
+  const remaining = total - done
+  const eta = rate > 0 && active > 0 ? remaining / rate : 0
   const status = (item: UploadItem) => ({ queued: 'Várakozik', preparing: 'Előkészítés', uploading: `${item.progress}%`, paused: 'Szüneteltetve', finalizing: 'Véglegesítés', processing: 'Feldolgozás', complete: 'Kész', failed: 'Sikertelen', cancelled: 'Megszakítva', reselect: 'Válaszd ki újra' }[item.status])
   const iconButton = 'flex size-7 items-center justify-center rounded-[4px] text-[#92969b] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]'
   return <section aria-label="Feltöltések" className="vz-panel fixed bottom-4 right-4 z-40 w-[min(380px,calc(100vw-2rem))] overflow-hidden">
     <header className="vz-bar flex items-center gap-3 px-4 py-2.5">
-      <p className="min-w-0 flex-1 truncate text-sm">{title}</p>
-      {active === 0 && <button onClick={onClearFinished} className="text-xs text-[#92969b] hover:text-[#ff5c35]">Bezárás</button>}
+      <div className="min-w-0 flex-1"><p className="truncate text-sm">{title}</p>{eta > 0 && <p className="truncate text-[0.6875rem] tabular-nums text-[#7d878e]">{formatBytes(rate)}/s · {formatEta(eta)}</p>}</div>
+      {uploading ? <button onClick={onPauseAll} aria-label="Összes szüneteltetése" title="Összes szüneteltetése" className={iconButton}><Pause className="size-3.5" /></button> : paused > 0 ? <button onClick={onResumeAll} aria-label="Összes folytatása" title="Összes folytatása" className={iconButton}><Play className="size-3.5" /></button> : null}
+      {active === 0 && paused === 0 && <button onClick={onClearFinished} className="text-xs text-[#92969b] hover:text-[#ff5c35]">Bezárás</button>}
       <button onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? 'Kinyitás' : 'Összecsukás'} aria-expanded={!collapsed} className={iconButton}><ChevronDown className={`size-4 transition ${collapsed ? 'rotate-180' : ''}`} /></button>
     </header>
     <div className="h-[2px] bg-[#ffffff0d]"><div className="h-full bg-[#ff5c35] transition-[width] duration-500" style={{ width: `${percent}%` }} /></div>
@@ -85,8 +91,8 @@ export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onRes
         <p className="truncate font-mono text-[0.8125rem] text-[#eef1f2]">{item.name}</p>
         {item.error && (item.status === 'failed' || item.status === 'reselect') ? <p className="truncate text-xs text-[#ff7a6b]">{item.error}</p> : <div className="mt-1.5 flex items-center gap-2"><div className="h-[2px] flex-1 overflow-hidden rounded-full bg-[#ffffff12]"><div className={`h-full rounded-full transition-[width] duration-300 ${item.status === 'complete' ? 'bg-[#4fbf8b]' : 'bg-[#ff5c35]'}`} style={{ width: `${item.progress}%` }} /></div><span className="w-20 shrink-0 text-right text-[0.6875rem] tabular-nums text-[#7d878e]">{status(item)}</span></div>}
       </div>
-      {item.status === 'uploading' && <button onClick={() => onPause(item.id)} aria-label="Szüneteltetés" className={iconButton}><Pause className="size-3.5" /></button>}
-      {item.status === 'paused' && <button onClick={() => onResume(item.id)} aria-label="Folytatás" className={iconButton}><Play className="size-3.5" /></button>}
+      {(item.status === 'uploading' || item.status === 'preparing') && <button onClick={() => onPause(item.id)} aria-label="Szüneteltetés" title="Szüneteltetés" className={iconButton}><Pause className="size-3.5" /></button>}
+      {item.status === 'paused' && <button onClick={() => onResume(item.id)} aria-label="Folytatás" title="Folytatás" className={iconButton}><Play className="size-3.5" /></button>}
       {item.status === 'failed' && item.retryable !== false && <button onClick={() => onRetry(item.id)} aria-label="Újra" className={iconButton}><RotateCcw className="size-3.5" /></button>}
       {item.status === 'reselect' && <button onClick={() => onReselect(item.id)} className="rounded-[4px] px-2 py-1 text-xs text-[#ff5c35] hover:bg-[#ff5c3514]">Kiválasztás</button>}
       {item.status !== 'complete' && <button onClick={() => onCancel(item.id)} aria-label="Megszakítás" className={iconButton}><X className="size-3.5" /></button>}
@@ -144,4 +150,32 @@ export function Toast({ toast, raised = false }: { toast: ToastState | null; rai
       {toast.action && <button onClick={toast.action.onClick} className="rounded-[4px] px-2.5 py-1 font-medium text-[#ff8a6b] transition hover:bg-[#ff5c3517]">{toast.action.label}</button>}
     </div>}
   </div>
+}
+
+/** Smoothed upload speed (bytes/s) from successive progress snapshots. */
+function useUploadRate(items: UploadItem[]) {
+  const sample = useRef<{ bytes: number; at: number; rate: number } | null>(null)
+  const [rate, setRate] = useState(0)
+  const bytes = items.reduce((sum, item) => sum + (item.sizeBytes * item.progress) / 100, 0)
+  const active = items.some((item) => item.status === 'uploading')
+  useEffect(() => {
+    const now = performance.now()
+    const last = sample.current
+    if (!active) { sample.current = null; setRate(0); return }
+    if (!last || bytes < last.bytes) { sample.current = { bytes, at: now, rate: 0 }; return }
+    const elapsed = (now - last.at) / 1000
+    if (elapsed < 0.5) return
+    const instant = (bytes - last.bytes) / elapsed
+    const next = last.rate ? last.rate * 0.7 + instant * 0.3 : instant
+    sample.current = { bytes, at: now, rate: next }
+    setRate(next)
+  }, [bytes, active])
+  return rate
+}
+
+function formatEta(seconds: number) {
+  if (seconds < 60) return 'kevesebb mint 1 perc'
+  if (seconds < 3600) return `kb. ${Math.ceil(seconds / 60)} perc`
+  const hours = Math.floor(seconds / 3600)
+  return `kb. ${hours} óra ${Math.ceil((seconds % 3600) / 60)} perc`
 }
