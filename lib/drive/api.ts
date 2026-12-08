@@ -85,7 +85,7 @@ export type ActivityEntry = {
   device: Device | null; ip: string | null; current: boolean
 }
 export type SessionInfo = { id: string; createdAt: string; lastSeenAt: string; role: 'owner' | 'member'; device: Device | null; ip: string | null; current: boolean }
-export const listActivity = (before?: number) => apiGet<{ entries: ActivityEntry[]; nextBefore: number | null }>(`/api/v1/activity${before ? `?before=${before}` : ''}`)
-export const listSessions = () => apiGet<SessionInfo[]>('/api/v1/auth/sessions')
-export const revokeSession = (id: string) => apiDelete<{ revoked: boolean }>(`/api/v1/auth/sessions/${encodeURIComponent(id)}`)
-export const revokeOtherSessions = () => apiJson<{ revoked: number }>('/api/v1/auth/sessions/revoke-others', { body: {} })
+export const listActivity = (before?: number) => apiGet<{ entries: ActivityEntry[]; nextBefore: number | null }>(`/api/v1/naplo${before ? `?before=${before}` : ''}`)
+export const listSessions = () => apiGet<SessionInfo[]>('/api/v1/eszkozok')
+export const revokeSession = (id: string) => apiDelete<{ revoked: boolean }>(`/api/v1/eszkozok/${encodeURIComponent(id)}`)
+export const revokeOtherSessions = () => apiJson<{ revoked: number }>('/api/v1/eszkozok/tobbi-kijelentkeztetese', { body: {} })
