@@ -23,5 +23,9 @@ export function apiFileToShared(token: string, file: ApiFile): SharedFile {
     slug: file.slug ?? undefined,
     color: 'bg-secondary',
     folderId: file.folderId ?? 'all',
+    mimeType: file.mimeType,
+    starred: Boolean(file.starred),
+    updatedAt: Date.parse(file.updatedAt ?? file.uploadedAt),
+    deletedAt: file.deletedAt ? Date.parse(file.deletedAt) : undefined,
   }
 }

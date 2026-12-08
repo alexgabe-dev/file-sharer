@@ -1,0 +1,188 @@
+'use client'
+
+import { Dialog } from '@base-ui/react/dialog'
+import { AlertTriangle, Check, ChevronRight, Copy, HardDrive, Link2, Loader2, Lock, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { Folder } from '@/lib/files/types'
+import { FolderGlyph } from './file-icon'
+import { compareNames, formatExpiry } from '@/lib/drive/format'
+import { createShare, listShares, revokeShare, shareUrl, updateShare, type ShareLink } from '@/lib/drive/api'
+import { errorMessage } from '@/lib/drive/errors'
+
+function Modal({ open, onOpenChange, title, description, children, wide = false, initialFocus }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: ReactNode; children: ReactNode; wide?: boolean; initialFocus?: React.RefObject<HTMLElement | null> }) {
+  return <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[3px] transition-opacity data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+      <Dialog.Popup initialFocus={initialFocus} className={`confirm-pop fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[12px] border border-border bg-popover p-6 text-card-foreground shadow-[0_30px_80px_-20px_#000] outline-none ${wide ? 'max-w-lg' : 'max-w-sm'}`}>
+        <Dialog.Title className="vz-title text-[1.65rem]">{title}</Dialog.Title>
+        {description && <Dialog.Description className="mt-1.5 text-sm leading-6 text-muted-foreground">{description}</Dialog.Description>}
+        {children}
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
+const buttonBase = 'vz-btn disabled:pointer-events-none disabled:opacity-50'
+export const primaryButton = `${buttonBase} vz-btn-orange`
+export const secondaryButton = `${buttonBase} border-[#ffffff26] text-[#d9dee1] hover:bg-[#ffffff0a]`
+
+export function NameDialog({ open, onOpenChange, title, label, initial = '', submitLabel, onSubmit }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; label: string; initial?: string; submitLabel: string; onSubmit: (name: string) => Promise<void> | void }) {
+  const [name, setName] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!open) return
+    setName(initial)
+    setBusy(false)
+    // Select the stem, not the extension, like every desktop file manager.
+    window.requestAnimationFrame(() => {
+      const input = inputRef.current
+      if (!input) return
+      const dot = initial.lastIndexOf('.')
+      input.setSelectionRange(0, dot > 0 ? dot : initial.length)
+    })
+  }, [open, initial])
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    const trimmed = name.trim()
+    if (!trimmed || busy) return
+    setBusy(true)
+    try { await onSubmit(trimmed); onOpenChange(false) } finally { setBusy(false) }
+  }
+  return <Modal open={open} onOpenChange={onOpenChange} title={title} initialFocus={inputRef}>
+    <form onSubmit={submit}>
+      <label className="mt-4 block text-sm font-medium" htmlFor="drive-name">{label}</label>
+      <input ref={inputRef} id="drive-name" value={name} maxLength={255} onChange={(event) => setName(event.target.value)} autoComplete="off" className="mt-2 h-11 w-full rounded-[6px] border border-input bg-[#0c0e11] px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+      <div className="mt-6 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close><button type="submit" disabled={!name.trim() || busy} className={primaryButton}>{busy && <Loader2 className="size-4 animate-spin" />}{submitLabel}</button></div>
+    </form>
+  </Modal>
+}
+
+export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, destructive = true, onConfirm }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description: ReactNode; confirmLabel: string; destructive?: boolean; onConfirm: () => Promise<void> | void }) {
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (open) setBusy(false) }, [open])
+  return <Modal open={open} onOpenChange={onOpenChange} title={title} description={description}>
+    {destructive && <div className="absolute right-6 top-6 flex size-9 items-center justify-center rounded-xl bg-destructive/10 text-destructive"><AlertTriangle className="size-4.5" /></div>}
+    <div className="mt-6 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close><button disabled={busy} onClick={async () => { setBusy(true); try { await onConfirm(); onOpenChange(false) } finally { setBusy(false) } }} className={`${buttonBase} ${destructive ? 'bg-[#e5484d] text-white hover:bg-[#f2555a]' : 'vz-btn-orange'}`}>{busy && <Loader2 className="size-4 animate-spin" />}{confirmLabel}</button></div>
+  </Modal>
+}
+
+/** Folder picker: browse the tree and move into the current location. */
+export function MoveDialog({ open, onOpenChange, folders, movingFolderIds, startFolderId, count, onMove }: { open: boolean; onOpenChange: (open: boolean) => void; folders: Folder[]; movingFolderIds: string[]; startFolderId: string | null; count: number; onMove: (targetId: string | null) => Promise<void> }) {
+  const [location, setLocation] = useState<string | null>(startFolderId)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (open) { setLocation(startFolderId); setBusy(false) } }, [open, startFolderId])
+  const byId = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders])
+  // A folder can never move into itself or a descendant: hide that whole subtree.
+  const blocked = useMemo(() => {
+    const out = new Set(movingFolderIds)
+    let grew = true
+    while (grew) { grew = false; for (const folder of folders) if (folder.parentId && out.has(folder.parentId) && !out.has(folder.id)) { out.add(folder.id); grew = true } }
+    return out
+  }, [folders, movingFolderIds])
+  const children = useMemo(() => folders.filter((folder) => (folder.parentId ?? null) === location && !blocked.has(folder.id)).sort((a, b) => compareNames(a.name, b.name)), [folders, location, blocked])
+  const trail: Folder[] = []
+  for (let cursor = location ? byId.get(location) : undefined; cursor; cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined) trail.unshift(cursor)
+  return <Modal open={open} onOpenChange={onOpenChange} title={`${count} elem áthelyezése`} wide>
+    <nav aria-label="Hely" className="vz-path mt-4 flex flex-wrap items-center gap-1 px-2 py-1.5">
+      <button onClick={() => setLocation(null)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-medium hover:bg-secondary"><HardDrive className="size-4" /> Saját meghajtó</button>
+      {trail.map((folder) => <span key={folder.id} className="inline-flex items-center gap-1"><ChevronRight className="size-3.5 text-muted-foreground" /><button onClick={() => setLocation(folder.id)} className="rounded-lg px-2 py-1 font-medium hover:bg-secondary">{folder.name}</button></span>)}
+    </nav>
+    <ul className="mt-3 h-64 overflow-y-auto rounded-[10px] border border-border bg-[#111419] p-1">
+      {children.length === 0 ? <li className="flex h-full items-center justify-center text-sm text-muted-foreground">Nincsenek almappák</li> : children.map((folder) => <li key={folder.id}><button onClick={() => setLocation(folder.id)} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-[#ff5c3512]"><FolderGlyph className="h-5 w-[25px]" /><span className="min-w-0 flex-1 truncate">{folder.name}</span><ChevronRight className="size-4 text-muted-foreground" /></button></li>)}
+    </ul>
+    <div className="mt-5 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close><button disabled={busy} onClick={async () => { setBusy(true); try { await onMove(location); onOpenChange(false) } finally { setBusy(false) } }} className={primaryButton}>{busy && <Loader2 className="size-4 animate-spin" />}Áthelyezés ide</button></div>
+  </Modal>
+}
+
+const expiryOptions: Array<{ label: string; days: number | null }> = [
+  { label: '1 nap', days: 1 }, { label: '7 nap', days: 7 }, { label: '30 nap', days: 30 }, { label: 'Soha', days: null },
+]
+
+export type ShareTarget = { kind: 'file' | 'folder'; id: string; name: string }
+
+export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: { open: boolean; onOpenChange: (open: boolean) => void; spaceToken: string; target: ShareTarget | null; notify: (message: string) => void }) {
+  const [links, setLinks] = useState<ShareLink[] | null>(null)
+  const [days, setDays] = useState<number | null>(7)
+  const [password, setPassword] = useState('')
+  const [allowDownload, setAllowDownload] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState('')
+
+  useEffect(() => {
+    if (!open || !target) return
+    let active = true
+    setLinks(null); setPassword(''); setDays(7); setAllowDownload(true); setError('')
+    listShares(spaceToken).then((all) => { if (active) setLinks(all.filter((link) => link.targetId === target.id)) }).catch(() => { if (active) { setLinks([]); setError('A linkek nem tölthetők be.') } })
+    return () => { active = false }
+  }, [open, target, spaceToken])
+
+  const copy = async (link: ShareLink) => {
+    const url = shareUrl(link.token)
+    try { await navigator.clipboard.writeText(url) } catch { window.prompt('Link másolása:', url) }
+    setCopied(link.id)
+    notify('Link vágólapra másolva')
+    window.setTimeout(() => setCopied(''), 1800)
+  }
+
+  const create = async () => {
+    if (!target) return
+    setBusy(true); setError('')
+    try {
+      const { share } = await createShare(spaceToken, target.kind === 'file' ? { fileId: target.id } : { folderId: target.id }, { expiresInDays: days, password: password || null, allowDownload })
+      setLinks((current) => [share, ...(current ?? [])])
+      setPassword('')
+      await copy(share)
+    } catch (err) { setError(errorMessage(err)) } finally { setBusy(false) }
+  }
+
+  const patch = async (link: ShareLink, options: Parameters<typeof updateShare>[2]) => {
+    try {
+      const { share } = await updateShare(spaceToken, link.id, options)
+      setLinks((current) => current?.map((item) => (item.id === share.id ? share : item)) ?? null)
+    } catch (err) { notify(errorMessage(err)) }
+  }
+
+  const revoke = async (link: ShareLink) => {
+    try { await revokeShare(spaceToken, link.id); setLinks((current) => current?.filter((item) => item.id !== link.id) ?? null); notify('Link visszavonva') } catch { notify('A visszavonás nem sikerült.') }
+  }
+
+  return <Modal open={open} onOpenChange={onOpenChange} wide title={`„${target?.name ?? ''}” megosztása`}>
+    <div className="mt-5 rounded-[10px] border border-border bg-[#111419] p-4">
+      <p className="vz-eyebrow">Új link</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="text-xs font-medium text-muted-foreground">Lejárat
+          <select value={days ?? 'never'} onChange={(event) => setDays(event.target.value === 'never' ? null : Number(event.target.value))} className="mt-1.5 h-10 w-full rounded-[6px] border border-input bg-[#0c0e11] px-2.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {expiryOptions.map((option) => <option key={option.label} value={option.days ?? 'never'}>{option.label}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-medium text-muted-foreground">Jelszó
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={4} placeholder="Nincs jelszó" className="mt-1.5 h-10 w-full rounded-[6px] border border-input bg-[#0c0e11] px-2.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+        </label>
+      </div>
+      <label className="mt-3 flex items-center gap-2.5 text-sm"><input type="checkbox" checked={allowDownload} onChange={(event) => setAllowDownload(event.target.checked)} className="size-4 accent-[var(--accent)]" /> Letöltés engedélyezése</label>
+      {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+      <button onClick={create} disabled={busy || (password.length > 0 && password.length < 4)} className={`${primaryButton} mt-4 w-full`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Link2 className="size-4" />}Link létrehozása</button>
+    </div>
+
+    <div className="mt-5">
+      <p className="vz-eyebrow">Aktív linkek</p>
+      {links === null ? <div className="mt-3 h-14 animate-pulse rounded-xl bg-secondary" /> : links.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Nincs aktív link.</p> : <ul className="mt-3 space-y-2">{links.map((link) => <li key={link.id} className="rounded-[10px] border border-border bg-[#111419] p-3">
+        <div className="flex items-center gap-2">
+          <input readOnly value={shareUrl(link.token)} onFocus={(event) => event.currentTarget.select()} aria-label="Megosztási link" className="h-9 min-w-0 flex-1 rounded-lg bg-secondary px-2.5 font-mono text-xs outline-none" />
+          <button onClick={() => copy(link)} aria-label="Link másolása" className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-secondary">{copied === link.id ? <Check className="size-4 text-accent" /> : <Copy className="size-4" />}</button>
+          <button onClick={() => revoke(link)} aria-label="Link visszavonása" className="flex size-9 shrink-0 items-center justify-center rounded-lg text-destructive hover:bg-destructive/10"><Trash2 className="size-4" /></button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>{formatExpiry(link.expiresAt)}</span>
+          {link.hasPassword && <span className="inline-flex items-center gap-1"><Lock className="size-3" /> Jelszóval védett</span>}
+          <span>{link.accessCount} megnyitás</span>
+          <label className="ml-auto inline-flex items-center gap-1.5"><input type="checkbox" checked={link.allowDownload} onChange={(event) => patch(link, { allowDownload: event.target.checked })} className="size-3.5 accent-[var(--accent)]" /> Letölthető</label>
+          {link.hasPassword && <button onClick={() => patch(link, { password: null })} className="underline-offset-2 hover:underline">Jelszó törlése</button>}
+        </div>
+      </li>)}</ul>}
+    </div>
+    <div className="mt-6 flex justify-end"><Dialog.Close className={secondaryButton}>Kész</Dialog.Close></div>
+  </Modal>
+}

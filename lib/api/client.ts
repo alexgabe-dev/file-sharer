@@ -93,17 +93,22 @@ export function fileUrl(slug: string) {
   return `${origin}/f/${encodeURIComponent(slug)}`
 }
 
-export function authLogin(password: string): Promise<{ authenticated: boolean }> {
-  return apiJson<{ authenticated: boolean }>('/api/v1/auth/login', { body: { password } })
+export type AuthRole = 'owner' | 'member'
+export type AuthSessionResponse = { authenticated: boolean; role?: AuthRole }
+
+export function authLogin(password: string): Promise<AuthSessionResponse> {
+  return apiJson<AuthSessionResponse>('/api/v1/auth/login', { body: { password } })
 }
 
 export function authLogout(): Promise<{ authenticated: boolean }> {
   return apiJson<{ authenticated: boolean }>('/api/v1/auth/logout', { body: {} })
 }
 
-export function authSession(): Promise<{ authenticated: boolean }> {
-  return apiGet<{ authenticated: boolean }>('/api/v1/auth/session')
+export function authSession(): Promise<AuthSessionResponse> {
+  return apiGet<AuthSessionResponse>('/api/v1/auth/session')
 }
+
+export const apiBaseUrl = () => baseUrl ?? ''
 
 export function fileBySlug(slug: string): Promise<{ spaceToken: string; file: ApiFile }> {
   return apiGet<{ spaceToken: string; file: ApiFile }>(`/api/v1/files/by-slug/${encodeURIComponent(slug)}`)
