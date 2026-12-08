@@ -1,12 +1,13 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { authLogin, authLogout, authSession } from '@/lib/api/client'
+import { authLogin, authLogout, authSession, type AuthRole } from '@/lib/api/client'
 
 type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated'
 
 type AuthState = {
   status: AuthStatus
+  role: AuthRole
   login: (password: string) => Promise<void>
   logout: () => Promise<void>
   refresh: () => Promise<void>
@@ -16,10 +17,12 @@ const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading')
+  const [role, setRole] = useState<AuthRole>('member')
 
   const refresh = useCallback(async () => {
     try {
       const session = await authSession()
+      setRole(session.role ?? 'owner')
       setStatus(session.authenticated ? 'authenticated' : 'unauthenticated')
     } catch {
       setStatus('unauthenticated')
@@ -38,7 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('unauthenticated')
   }, [])
 
-  return <AuthContext.Provider value={{ status, login, logout, refresh }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ status, role, login, logout, refresh }}>{children}</AuthContext.Provider>
 }
 
 export function useAuth(): AuthState {

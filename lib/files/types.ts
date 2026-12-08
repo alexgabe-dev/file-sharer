@@ -19,9 +19,13 @@ export type SharedFile = {
   slug?: string
   color: string
   folderId: string
+  mimeType?: string
+  starred?: boolean
+  updatedAt?: number
+  deletedAt?: number
 }
 
-export type Folder = { id: string; name: string; tone: string }
+export type Folder = { id: string; name: string; tone: string; parentId?: string | null; starred?: boolean; updatedAt?: number; deletedAt?: number }
 
 export type UploadItem = {
   id: string

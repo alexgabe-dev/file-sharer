@@ -1,0 +1,56 @@
+import { apiBaseUrl, apiDelete, apiGet, apiJson } from '@/lib/api/client'
+import type { ApiFile, ApiFolder } from '@/lib/api/types'
+
+export type SpaceSummary = { token: string; name: string; kind: 'drive' | 'vault' | 'space'; locked: boolean }
+export type Usage = { usedBytes: number; fileCount: number; trashBytes: number; trashCount: number; quotaBytes: number; maxFiles: number; maxUploadBytes: number }
+export type ShareLink = {
+  id: string; token: string; kind: 'file' | 'folder'; targetId: string | null; targetName: string
+  hasPassword: boolean; allowDownload: boolean; expiresAt: string | null; createdAt: string; accessCount: number; lastAccessedAt: string | null
+}
+export type ShareOptions = { expiresInDays?: number | null; password?: string | null; allowDownload?: boolean }
+
+const space = (token: string) => `/api/v1/spaces/${encodeURIComponent(token)}`
+
+export const listSpaces = () => apiGet<SpaceSummary[]>('/api/v1/spaces')
+export const unlockSpace = (token: string, password: string) => apiJson<{ unlocked: boolean }>(`${space(token)}/unlock`, { body: { password } })
+export const lockSpace = (token: string) => apiJson<{ locked: boolean }>(`${space(token)}/lock`, { body: {} })
+export const getUsage = (token: string) => apiGet<Usage>(`${space(token)}/usage`)
+
+export const createFolder = (token: string, name: string, parentId: string | null) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders`, { body: { name, parentId } })
+export const updateFolder = (token: string, id: string, patch: { name?: string; parentId?: string | null; starred?: boolean }) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
+export const updateFile = (token: string, id: string, patch: { name?: string; folderId?: string | null; starred?: boolean }) => apiJson<{ file: ApiFile }>(`${space(token)}/files/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
+export const moveItems = (token: string, ids: string[], folderIds: string[], targetFolderId: string | null) => apiJson<{ moved: number }>(`${space(token)}/move`, { body: { ids, folderIds, targetFolderId } })
+export const trashItems = (token: string, ids: string[], folderIds: string[]) => apiJson<{ files: ApiFile[] }>(`${space(token)}/trash`, { body: { ids, folderIds } })
+export const restoreItems = (token: string, ids: string[], folderIds: string[]) => apiJson<{ files: ApiFile[] }>(`${space(token)}/restore`, { body: { ids, folderIds } })
+export const purgeItems = (token: string, ids: string[], folderIds: string[]) => apiDelete<{ deleted: number }>(`${space(token)}/trash`, { ids, folderIds })
+export const emptyTrash = (token: string) => apiDelete<{ deleted: number }>(`${space(token)}/trash`, { all: true })
+
+export function zipUrl(token: string, ids: string[], folderIds: string[]) {
+  const params = new URLSearchParams()
+  if (ids.length) params.set('ids', ids.join(','))
+  if (folderIds.length) params.set('folderIds', folderIds.join(','))
+  return `${apiBaseUrl()}${space(token)}/download?${params.toString()}`
+}
+
+export const listShares = (token: string) => apiGet<ShareLink[]>(`${space(token)}/shares`)
+export const createShare = (token: string, target: { fileId?: string; folderId?: string }, options: ShareOptions) => apiJson<{ share: ShareLink }>(`${space(token)}/shares`, { body: { ...target, ...options } })
+export const updateShare = (token: string, id: string, options: ShareOptions) => apiJson<{ share: ShareLink }>(`${space(token)}/shares/${encodeURIComponent(id)}`, { method: 'PATCH', body: options })
+export const revokeShare = (token: string, id: string) => apiDelete<{ revoked: boolean }>(`${space(token)}/shares/${encodeURIComponent(id)}`)
+export const shareUrl = (shareToken: string) => `${typeof window === 'undefined' ? '' : window.location.origin}/share/${encodeURIComponent(shareToken)}`
+
+// ---- Public (anonymous) share access --------------------------------------
+
+export type PublicShareFile = Omit<ApiFile, 'slug' | 'starred' | 'deletedAt'>
+export type PublicShareFolder = { id: string; name: string; parentId: string | null }
+export type PublicShare = {
+  share: { name: string; kind: 'file' | 'folder'; allowDownload: boolean; expiresAt: string | null; rootFolderId?: string }
+  file?: PublicShareFile
+  folders?: PublicShareFolder[]
+  files?: PublicShareFile[]
+}
+const publicBase = (shareToken: string) => `/api/v1/public/shares/${encodeURIComponent(shareToken)}`
+export const getPublicShare = (shareToken: string) => apiGet<PublicShare>(publicBase(shareToken))
+export const unlockPublicShare = (shareToken: string, password: string) => apiJson<{ unlocked: boolean }>(`${publicBase(shareToken)}/unlock`, { body: { password } })
+export const publicContentUrl = (shareToken: string, fileId: string, download = false) => `${apiBaseUrl()}${publicBase(shareToken)}/files/${encodeURIComponent(fileId)}/content${download ? '?download=1' : ''}`
+export const publicThumbnailUrl = (shareToken: string, fileId: string) => `${apiBaseUrl()}${publicBase(shareToken)}/files/${encodeURIComponent(fileId)}/thumbnail`
+export const publicZipUrl = (shareToken: string) => `${apiBaseUrl()}${publicBase(shareToken)}/download`
