@@ -169,10 +169,11 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
     if (remoteToken) {
       entries.forEach((entry) => {
         const id = entry.item.id
-        // Blob first, record second: a record (what makes an upload come back after a reload) is only
-        // written once its file is safely stored, and never for an upload cancelled in the meantime.
-        void putUploadBlob(id, entry.file)
-          .then(() => cancelled.current.has(id) ? deleteUpload(id) : putUploadRecord(entry.record).then(() => { if (cancelled.current.has(id)) return deleteUpload(id) }))
+        // Record first (small and quick, so a reload right away still knows about the upload), then the
+        // file itself, which can take a while for big files. A cancel in between removes both.
+        void putUploadRecord(entry.record)
+          .then(() => putUploadBlob(id, entry.file))
+          .then(() => { if (cancelled.current.has(id)) return deleteUpload(id) })
           .catch(() => {})
       })
       pending.current.push(...entries)
@@ -187,7 +188,7 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
     const record = (await getUploadRecords()).find((entry) => entry.localId === id)
     const blob = await getUploadBlob(id)
     if (!blob) {
-      updateItem(id, { status: 'reselect', error: 'Select this file again to continue uploading.' })
+      updateItem(id, { status: 'reselect', error: 'Válaszd ki újra a fájlt a folytatáshoz.' })
       return
     }
     const name = record?.name ?? (blob as File).name ?? 'file'
@@ -255,7 +256,7 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
     }
     const record = (await getUploadRecords()).find((entry) => entry.localId === id)
     if (record && (record.name !== file.name || record.sizeBytes !== file.size)) {
-      updateItem(id, { status: 'failed', error: 'This file does not match the original upload.', retryable: false })
+      updateItem(id, { status: 'failed', error: 'Ez nem ugyanaz a fájl, mint az eredeti.', retryable: false })
       return
     }
     void putUploadBlob(id, file).catch(() => {})
@@ -312,7 +313,8 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
       mine.filter((record) => rejectReason(record.name)).forEach((record) => {
         void deleteUpload(record.localId).catch(() => {})
       })
-      const recoverable = mine.filter((record) => !rejectReason(record.name))
+      // Same order as they were picked (records come back from IndexedDB in key order).
+      const recoverable = mine.filter((record) => !rejectReason(record.name)).sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name, 'hu', { numeric: true }))
       if (recoverable.length === 0) return
       void Promise.all(recoverable.map((record) => getUploadBlob(record.localId))).then((blobs) => {
         if (!active) return
@@ -327,7 +329,7 @@ export function useFileSpace(remoteToken?: string, options: { drive?: boolean } 
               progress: hasBlob && record.chunkSizeBytes ? Math.min(100, Math.round((record.receivedChunks.length * record.chunkSizeBytes) / record.sizeBytes)) : 0,
               status: hasBlob ? 'paused' : 'reselect',
               folderId: record.folderId,
-              error: hasBlob ? undefined : 'Select this file again to continue uploading.',
+              error: hasBlob ? undefined : 'Válaszd ki újra a fájlt a folytatáshoz.',
             }
           })
           const existing = new Set(items.map((item) => item.id))

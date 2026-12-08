@@ -86,21 +86,13 @@ export async function getUploadBlob(localId: string): Promise<Blob | undefined> 
   return entry?.blob
 }
 
+/**
+ * Forget an upload. The record goes first, in order with other record writes and in its own
+ * transaction, so it is never stuck behind a large file still being written to the blob store
+ * (a reload in that window would otherwise bring a cancelled upload back). The blob follows.
+ */
 export function deleteUpload(localId: string): Promise<void> {
-  return serial(() => deleteBoth(localId))
-}
-
-async function deleteBoth(localId: string): Promise<void> {
-  const db = await openDb()
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([RECORDS, BLOBS], 'readwrite')
-      tx.objectStore(RECORDS).delete(localId)
-      tx.objectStore(BLOBS).delete(localId)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
-    })
-  } finally {
-    db.close()
-  }
+  const record = serial(async () => { await withStore(RECORDS, 'readwrite', (store) => store.delete(localId)) })
+  const blob = withStore(BLOBS, 'readwrite', (store) => store.delete(localId)).then(() => undefined)
+  return Promise.all([record, blob]).then(() => undefined)
 }

@@ -581,7 +581,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
         folderInternalId = folderRow.id
       }
 
-      const { publicId } = finalizeUploadedFile({
+      const { publicId, name: storedName } = finalizeUploadedFile({
         db, storage, settings, processingQueue,
         spaceId: found.id,
         folderInternalId,
@@ -591,7 +591,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
         sourcePath: storage.getTempPath(uploadId),
       })
       finalized = true
-      logActivity(db, actorOf(request), { action: 'upload', spaceId: found.id, target: originalName }, request.ip)
+      logActivity(db, actorOf(request), { action: 'upload', spaceId: found.id, target: storedName }, request.ip)
 
       const row = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ?`).get(found.id, publicId) as FileRow
       return reply.code(201).send({ file: fileResponse(row) })

@@ -40,12 +40,25 @@ export type FinalizeInput = {
  * never created before its binary exists. Used by both the legacy upload and
  * the resumable-session finalize.
  */
-export function finalizeUploadedFile(input: FinalizeInput): { publicId: string } {
+/** "a.txt" → "a (2).txt" → "a (3).txt"… until no live file in that folder carries the name. */
+export function availableFileName(db: Database.Database, spaceId: string, folderId: string | null, name: string): string {
+  const taken = (candidate: string) => Boolean(db.prepare(`SELECT 1 FROM files WHERE space_id = ? AND deleted_at IS NULL AND original_name = ? AND ${folderId ? 'folder_id = ?' : 'folder_id IS NULL'} LIMIT 1`).get(...[spaceId, candidate, ...(folderId ? [folderId] : [])]))
+  if (!taken(name)) return name
+  const dot = name.lastIndexOf('.')
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, '']
+  for (let counter = 2; ; counter += 1) {
+    const candidate = `${stem} (${counter})${ext}`
+    if (!taken(candidate)) return candidate
+  }
+}
+
+export function finalizeUploadedFile(input: FinalizeInput): { publicId: string; name: string } {
   const { db, storage, settings, processingQueue } = input
   const publicId = randomUUID()
   const internalId = randomUUID()
   const storageKey = `objects/${randomUUID()}`
   const now = new Date().toISOString()
+  let name = input.originalName
   const status = isImageMime(input.mimeType) || isVideoMime(input.mimeType) ? 'processing' : 'ready'
 
   // Move first; a committed file never exists without its binary.
@@ -62,9 +75,11 @@ export function finalizeUploadedFile(input: FinalizeInput): { publicId: string }
       if (quota.filesBytes + quota.reservedBytes + input.sizeBytes > settings.maxSpaceStorageBytes) throw new ApiError(409, 'QUOTA_STORAGE', 'This space has reached its storage limit.')
       // The target folder may have been trashed while the upload was running.
       const folderId = input.folderInternalId && db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL').get(input.folderInternalId) ? input.folderInternalId : null
-      const slug = generateSlug(input.originalName, (candidate) => Boolean(db.prepare('SELECT 1 FROM files WHERE slug = ?').get(candidate)))
+      // Same name already in this folder: keep both, the new one as "name (2).ext".
+      name = availableFileName(db, input.spaceId, folderId, input.originalName)
+      const slug = generateSlug(name, (candidate) => Boolean(db.prepare('SELECT 1 FROM files WHERE slug = ?').get(candidate)))
       db.prepare('INSERT INTO files (id, public_id, space_id, folder_id, original_name, storage_key, mime_type, size_bytes, uploaded_at, uploader_name, status, width, height, duration_seconds, thumbnail_storage_key, deleted_at, slug) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?)')
-        .run(internalId, publicId, input.spaceId, folderId, input.originalName, storageKey, input.mimeType, input.sizeBytes, now, input.uploaderName ?? null, status, slug)
+        .run(internalId, publicId, input.spaceId, folderId, name, storageKey, input.mimeType, input.sizeBytes, now, input.uploaderName ?? null, status, slug)
       if (input.sessionId) db.prepare("UPDATE upload_sessions SET status = 'complete', updated_at = ? WHERE id = ?").run(now, input.sessionId)
     })()
   } catch (error) {
@@ -73,5 +88,5 @@ export function finalizeUploadedFile(input: FinalizeInput): { publicId: string }
   }
 
   if (status === 'processing') processingQueue.enqueue(publicId)
-  return { publicId }
+  return { publicId, name }
 }
