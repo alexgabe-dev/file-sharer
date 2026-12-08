@@ -2,7 +2,7 @@ import { apiBaseUrl, apiDelete, apiGet, apiJson } from '@/lib/api/client'
 import type { ApiFile, ApiFolder } from '@/lib/api/types'
 
 export type SpaceSummary = { token: string; name: string; kind: 'drive' | 'vault' | 'space'; locked: boolean; custom?: boolean }
-export type Usage = { usedBytes: number; fileCount: number; trashBytes: number; trashCount: number; quotaBytes: number; maxFiles: number; maxUploadBytes: number }
+export type Usage = { usedBytes: number; fileCount: number; trashBytes: number; trashCount: number; quotaBytes: number; maxFiles: number; maxUploadBytes: number; total?: { usedBytes: number; fileCount: number; trashBytes: number; diskFreeBytes: number | null } | null }
 export type ShareLink = {
   id: string; token: string; kind: 'file' | 'folder'; targetId: string | null; targetName: string
   hasPassword: boolean; allowDownload: boolean; expiresAt: string | null; createdAt: string; accessCount: number; lastAccessedAt: string | null

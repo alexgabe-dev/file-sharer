@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import type Database from 'better-sqlite3'
 import { ApiError } from '../errors'
+import { availableBytes } from '../ops/disk'
 import type { config } from '../config'
 import type { FileStorage } from '../storage/file-storage'
 import { chunked, cleanName, FILE_SELECT, fileResponse, FOLDER_SELECT, folderResponse, folderSubtreeIds, isAncestorOrSelf, type FileRow, type FolderRow, type SpaceRow } from './model'
@@ -93,7 +94,16 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     const found = spaceOf(request)
     const active = db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes, COUNT(*) AS count FROM files WHERE space_id = ? AND deleted_at IS NULL').get(found.id) as { bytes: number; count: number }
     const trash = db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes, COUNT(*) AS count FROM files WHERE space_id = ? AND deleted_at IS NOT NULL').get(found.id) as { bytes: number; count: number }
-    return { usedBytes: active.bytes, fileCount: active.count, trashBytes: trash.bytes, trashCount: trash.count, quotaBytes: settings.maxSpaceStorageBytes, maxFiles: settings.maxFilesPerSpace, maxUploadBytes: settings.maxUploadBytes }
+    // The owner sees the whole storage (every space, trash included: it still takes disk).
+    const total = request.accessSession?.scope === 'owner'
+      ? (() => {
+        const all = db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes, COUNT(*) AS count FROM files WHERE deleted_at IS NULL').get() as { bytes: number; count: number }
+        const trashed = db.prepare('SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM files WHERE deleted_at IS NOT NULL').get() as { bytes: number }
+        const free = availableBytes(settings.storageRoot)
+        return { usedBytes: all.bytes, fileCount: all.count, trashBytes: trashed.bytes, diskFreeBytes: Number.isFinite(free) ? free : null }
+      })()
+      : null
+    return { usedBytes: active.bytes, fileCount: active.count, trashBytes: trash.bytes, trashCount: trash.count, quotaBytes: settings.maxSpaceStorageBytes, maxFiles: settings.maxFilesPerSpace, maxUploadBytes: settings.maxUploadBytes, total }
   })
 
   // ---- Folders ---------------------------------------------------------------

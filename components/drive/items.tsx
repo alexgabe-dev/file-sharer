@@ -20,11 +20,11 @@ const Thumb = memo(function Thumb({ file }: { file: SharedFile }) {
 })
 
 function SelectBox({ selected }: { selected: boolean }) {
-  return <span data-action="toggle" aria-hidden title={selected ? 'Kijelölés megszüntetése' : 'Kijelölés'} className={`flex size-5 items-center justify-center rounded-md border transition ${selected ? 'border-accent bg-accent text-[#1c1612]' : 'border-muted-foreground/40 bg-card/90 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100'}`}>{selected && <Check className="size-3.5" strokeWidth={3} />}</span>
+  return <span data-action="toggle" aria-hidden title={selected ? 'Kijelölés megszüntetése' : 'Kijelölés'} className={`relative flex size-5 shrink-0 items-center justify-center rounded-md border transition before:absolute before:-inset-3 before:content-[''] ${selected ? 'border-accent bg-accent text-[#1c1612]' : 'border-muted-foreground/40 bg-card/90 opacity-0 group-hover:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100'}`}>{selected && <Check className="size-3.5" strokeWidth={3} />}</span>
 }
 
 function MenuButton({ name }: { name: string }) {
-  return <button type="button" data-action="menu" aria-label={`${name} – műveletek`} title="Műveletek" className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[selected=true]:opacity-100 [@media(hover:none)]:opacity-100"><MoreVertical className="size-4" /></button>
+  return <button type="button" data-action="menu" aria-label={`${name} – műveletek`} title="Műveletek" className="-mr-1 flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[selected=true]:opacity-100 max-md:opacity-100 md:mr-0 md:size-8 [@media(hover:none)]:opacity-100"><MoreVertical className="size-4" /></button>
 }
 
 type ItemProps = { selected: boolean; dropTarget?: boolean; draggable: boolean; location?: string }
@@ -62,11 +62,11 @@ export const ListRow = memo(function ListRow({ item, selected, dropTarget, dragg
   const key = isFolder ? folderKey(item.folder.id) : fileKey(item.file.id)
   const starred = isFolder ? item.folder.starred : item.file.starred
   const modified = isFolder ? item.folder.updatedAt : (item.file.updatedAt ?? item.file.uploadedAt)
-  return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={key} data-selected={selected} data-drop={dropTarget} draggable={draggable} className="drive-item drive-row group grid h-[60px] cursor-default select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-transparent px-3 transition md:grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto] md:gap-4">
+  return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={key} data-selected={selected} data-drop={dropTarget} draggable={draggable} className="drive-item drive-row group grid min-h-[60px] py-2 md:h-[60px] md:py-0 cursor-default select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-transparent px-3 transition md:grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto] md:gap-4">
     <SelectBox selected={selected} />
     <div className="flex min-w-0 items-center gap-3">
       {isFolder ? <span className="flex w-[34px] shrink-0 justify-center"><FolderGlyph className="h-[27px] w-[34px]" /></span> : item.file.thumbnailUrl && item.file.kind !== 'document' ? <span className="flex h-[34px] w-[34px] shrink-0 overflow-hidden rounded-[5px] bg-secondary"><img src={item.file.thumbnailUrl} alt="" loading="lazy" decoding="async" draggable={false} className="size-full object-cover" /></span> : <FileGlyph name={name} mimeType={item.file.mimeType} />}
-      <div className="min-w-0"><p className={`truncate font-mono font-medium text-[#eef1f2] ${isFolder ? 'text-[0.9375rem]' : 'text-sm'}`} title={name}>{name}</p>{location && <p className="truncate text-xs text-muted-foreground">{location}</p>}</div>
+      <div className="min-w-0"><p className={`font-mono font-medium text-[#eef1f2] max-md:line-clamp-2 max-md:[overflow-wrap:anywhere] md:truncate ${isFolder ? 'text-[0.9375rem]' : 'text-sm'}`} title={name}>{name}</p>{location && <p className="truncate text-xs text-muted-foreground">{location}</p>}</div>
       {starred && <Star className="size-3.5 shrink-0 fill-[#ff5c35] text-[#ff5c35]" aria-label="Csillagozott" />}
     </div>
     <span className="hidden truncate text-[0.8125rem] text-[#9aa4aa] md:block">{isFolder ? 'Mappa' : fileFamily(name, item.file.mimeType).label}</span>

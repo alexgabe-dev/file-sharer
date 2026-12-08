@@ -29,7 +29,12 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
   const others = spaces.filter((space) => space.kind !== 'drive')
   // Inside a protected folder the main navigation is not "current".
   const inProtected = active?.kind !== 'drive' && spaces.some((space) => space.kind === 'drive')
-  const percent = usage && usage.quotaBytes > 0 ? Math.min(100, (usage.usedBytes / usage.quotaBytes) * 100) : 0
+  // Owner: the whole storage against the disk; others: the open space against its quota.
+  const total = usage?.total ?? null
+  const meter = !usage ? null : total
+    ? { label: 'Tárhely', title: 'Minden mappa együtt, a kukával', used: total.usedBytes, fill: total.usedBytes + total.trashBytes, capacity: total.diskFreeBytes !== null ? total.usedBytes + total.trashBytes + total.diskFreeBytes : usage.quotaBytes, files: total.fileCount, free: total.diskFreeBytes }
+    : { label: active?.name ?? 'Tárhely', title: 'Ennek a tárhelynek a foglaltsága', used: usage.usedBytes, fill: usage.usedBytes, capacity: usage.quotaBytes, files: usage.fileCount, free: null }
+  const percent = meter && meter.capacity > 0 ? Math.min(100, (meter.fill / meter.capacity) * 100) : 0
   return <div className="flex h-full flex-col">
     <div className="flex h-16 items-center gap-3 px-5"><Logo /><span className="vz-eyebrow pt-1 text-[0.625rem]">tárhely</span></div>
     <div className="px-3 pb-3 pt-1">{newButton}</div>
@@ -52,10 +57,12 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
       </div>)}
     </div>}
     <div className="mt-auto space-y-4 border-t border-[#ffffff0d] p-5">
-      {usage && <div>
-        <div className="flex items-baseline justify-between"><p className="vz-eyebrow truncate pr-2" title="Ennek a tárhelynek a foglaltsága">{active?.name ?? 'Tárhely'}</p><p className="font-mono text-[0.6875rem] text-[#7d878e]">{Math.round(percent)}%</p></div>
-        <div className="mt-2.5 h-[3px] overflow-hidden rounded-full bg-[#ffffff12]"><div className="h-full rounded-full bg-[#ff5c35] transition-[width] duration-700" style={{ width: `${Math.max(percent, usage.usedBytes > 0 ? 1.5 : 0)}%` }} /></div>
-        <p className="mt-2 text-xs text-[#7d878e]"><span className="text-[#c9d0d4]">{formatBytes(usage.usedBytes)}</span> / {formatBytes(usage.quotaBytes)} · {usage.fileCount.toLocaleString('hu-HU')} fájl</p>
+      {meter && <div title={meter.title}>
+        <div className="flex items-baseline justify-between"><p className="vz-eyebrow truncate pr-2">{meter.label}</p><p className="font-mono text-[0.6875rem] text-[#7d878e]">{percent > 0 && percent < 1 ? '<1' : Math.round(percent)}%</p></div>
+        <div className="mt-2.5 h-[3px] overflow-hidden rounded-full bg-[#ffffff12]"><div className="h-full rounded-full bg-[#ff5c35] transition-[width] duration-700" style={{ width: `${Math.max(percent, meter.fill > 0 ? 1.5 : 0)}%` }} /></div>
+        <p className="mt-2 text-xs text-[#7d878e]">{meter.free !== null
+          ? <><span className="text-[#c9d0d4]">{formatBytes(meter.used)}</span> használva · {formatBytes(meter.free)} szabad</>
+          : <><span className="text-[#c9d0d4]">{formatBytes(meter.used)}</span> / {formatBytes(meter.capacity)}</>} · {meter.files.toLocaleString('hu-HU')} fájl</p>
       </div>}
       <button onClick={onLogout} className="flex items-center gap-2 text-xs text-[#7d878e] transition hover:text-[#ff5c35]"><LogOut className="size-3.5" /> Kijelentkezés</button>
     </div>
@@ -107,14 +114,14 @@ export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onPau
 
 export type MenuEntry = { label: string; icon?: typeof HardDrive; onSelect: () => void; danger?: boolean; shortcut?: string } | 'separator'
 
-export function ContextMenu({ at, entries, onClose }: { at: { x: number; y: number } | null; entries: MenuEntry[]; onClose: () => void }) {
+export function ContextMenu({ at, entries, onClose }: { at: { x: number; y: number; above?: boolean } | null; entries: MenuEntry[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
   useLayoutEffect(() => {
     if (!at || !ref.current) return
     const width = ref.current.offsetWidth
     const height = ref.current.offsetHeight
-    setPosition({ left: Math.max(8, Math.min(at.x, window.innerWidth - width - 8)), top: Math.max(8, Math.min(at.y, window.innerHeight - height - 8)) })
+    setPosition({ left: Math.max(8, Math.min(at.x, window.innerWidth - width - 8)), top: Math.max(8, Math.min(at.above ? at.y - height : at.y, window.innerHeight - height - 8)) })
     ref.current.querySelector<HTMLButtonElement>('button')?.focus()
   }, [at])
   useEffect(() => {
@@ -136,7 +143,7 @@ export function ContextMenu({ at, entries, onClose }: { at: { x: number; y: numb
     return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('keydown', keys, true); window.removeEventListener('resize', onClose); window.removeEventListener('scroll', onClose, true) }
   }, [at, onClose])
   if (!at) return null
-  return <div ref={ref} role="menu" className="drive-menu fixed z-[60] min-w-56 rounded-[10px] border p-1.5 shadow-[0_20px_60px_-15px_#000]" style={position}>
+  return <div ref={ref} role="menu" className="drive-menu fixed z-[70] min-w-56 rounded-[10px] border p-1.5 shadow-[0_20px_60px_-15px_#000]" style={position}>
     {entries.map((entry, index) => entry === 'separator' ? <div key={`sep-${index}`} className="my-1.5 h-px bg-[#ffffff12]" /> : <button key={entry.label} role="menuitem" onClick={() => { onClose(); entry.onSelect() }} className={`flex w-full items-center gap-3 rounded-[6px] px-3 py-2 text-left text-sm outline-none transition focus:bg-[#ff5c3517] ${entry.danger ? 'text-[#ff7a6b]' : 'text-[#d9dee1] focus:text-[#f1f1ec]'}`}>
       {entry.icon ? <entry.icon className="size-4 shrink-0 opacity-80" strokeWidth={1.75} /> : <span className="size-4" />}<span className="flex-1">{entry.label}</span>{entry.shortcut && <kbd className="[@media(hover:none)]:hidden font-mono text-[0.6875rem] text-[#7d878e]">{entry.shortcut}</kbd>}
     </button>)}
