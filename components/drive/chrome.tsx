@@ -74,7 +74,6 @@ export function UploadPanel({ items, onCancel, onRetry, onPause, onResume, onRes
   const iconButton = 'flex size-7 items-center justify-center rounded-[4px] text-[#92969b] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]'
   return <section aria-label="Feltöltések" className="vz-panel fixed bottom-4 right-4 z-40 w-[min(380px,calc(100vw-2rem))] overflow-hidden">
     <header className="vz-bar flex items-center gap-3 px-4 py-2.5">
-      <span className="vz-dots" aria-hidden><i /><i /><i /></span>
       <p className="min-w-0 flex-1 truncate text-sm">{title}</p>
       {active === 0 && <button onClick={onClearFinished} className="text-xs text-[#92969b] hover:text-[#ff5c35]">Bezárás</button>}
       <button onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? 'Kinyitás' : 'Összecsukás'} aria-expanded={!collapsed} className={iconButton}><ChevronDown className={`size-4 transition ${collapsed ? 'rotate-180' : ''}`} /></button>
@@ -137,8 +136,8 @@ export function ContextMenu({ at, entries, onClose }: { at: { x: number; y: numb
 
 export type ToastState = { message: string; tone?: 'error'; action?: { label: string; onClick: () => void } }
 
-export function Toast({ toast }: { toast: ToastState | null }) {
-  return <div role="status" aria-live="polite" className="fixed bottom-6 left-1/2 z-[70] -translate-x-1/2">
+export function Toast({ toast, raised = false }: { toast: ToastState | null; raised?: boolean }) {
+  return <div role="status" aria-live="polite" className={`fixed left-1/2 z-[70] -translate-x-1/2 transition-[bottom] ${raised ? 'bottom-[5.5rem]' : 'bottom-6'}`}>
     {toast && <div key={toast.message} className="toast-pop flex items-center gap-3 rounded-[6px] border border-[#ffffff1a] bg-[#161a20] py-2 pl-4 pr-2 text-sm text-[#f1f1ec] shadow-[0_18px_50px_-20px_#000]">
       {toast.tone === 'error' ? <AlertCircle className="size-4 shrink-0 text-[#ff6b5e]" /> : <span className="inline-block size-1.5 shrink-0 rounded-full bg-[#4fbf8b]" />}
       <span className="py-0.5 pr-2">{toast.message}</span>

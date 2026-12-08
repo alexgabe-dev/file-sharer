@@ -106,14 +106,13 @@ export default function SharePage() {
       </div>
 
       {single ? <button onClick={() => setViewerId(single.id)} className="vz-panel mt-8 block w-full overflow-hidden text-left">
-        <div className="vz-bar flex items-center gap-4 px-3.5 py-2.5"><span className="vz-dots" aria-hidden><i /><i /><i /></span><span className="vz-path min-w-0 flex-1 truncate px-3 py-1">{single.name}</span></div>
+        <div className="vz-bar flex items-center gap-4 px-3.5 py-2.5"><span className="vz-path min-w-0 flex-1 truncate px-3 py-1">{single.name}</span></div>
         <div className="flex aspect-[16/9] max-h-[70vh] items-center justify-center bg-[#0c0e11]">
           {single.kind === 'image' && single.src ? <img src={single.src} alt={single.name} decoding="async" className="size-full object-contain object-center" /> : single.thumbnailUrl ? <img src={single.thumbnailUrl} alt="" decoding="async" className="size-full object-contain object-center" /> : <span className="font-mono text-sm text-[#92969b]">{formatBytes(single.sizeBytes)} · {formatDate(single.updatedAt ?? single.uploadedAt)}</span>}
         </div>
       </button> : <section className="vz-panel mt-8">
         <div className="vz-bar flex items-center gap-4 rounded-t-[12px] px-3.5 py-2.5">
-          <span className="vz-dots hidden sm:flex" aria-hidden><i /><i /><i /></span>
-          <nav aria-label="Elérési út" className="vz-path flex min-w-0 flex-1 items-center overflow-x-auto px-2 py-1 [scrollbar-width:none]">
+                    <nav aria-label="Elérési út" className="vz-path flex min-w-0 flex-1 items-center overflow-x-auto px-2 py-1 [scrollbar-width:none]">
             <button onClick={() => setFolderId(null)} className="shrink-0 rounded-[4px] px-1.5 py-0.5 hover:text-[#ff5c35]">{data.share.name}</button>
             {trail.map((folder) => <span key={folder.id} className="flex shrink-0 items-center"><span className="mx-1 text-[#5c656c]">›</span><button onClick={() => setFolderId(folder.id)} className="rounded-[4px] px-1.5 py-0.5 hover:text-[#ff5c35]">{folder.name}</button></span>)}
           </nav>
