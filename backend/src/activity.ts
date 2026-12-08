@@ -13,7 +13,12 @@ export type ActivityEntry = { action: ActivityAction; spaceId?: string | null; t
 
 /** Events from the same person in a burst become one row: "Kati uploaded 12 photos". */
 const MERGE_WINDOW_MS = 10 * 60_000
-const MERGEABLE = new Set<ActivityAction>(['upload', 'login_failed', 'vault_unlock_failed'])
+const MERGEABLE = new Set<ActivityAction>(['upload', 'folder_create', 'login_failed', 'vault_unlock_failed'])
+/**
+ * A folder upload creates a whole tree, each subfolder with a different parent: those merge
+ * regardless of the parent, and the row keeps the first (top) folder and where it was made.
+ */
+const KEEP_FIRST = new Set<ActivityAction>(['folder_create'])
 const RETENTION_DAYS = 365
 
 export function actorOf(request: FastifyRequest): Actor {
@@ -31,10 +36,12 @@ export function logActivity(db: Database.Database, who: Actor, entry: ActivityEn
   try {
     if (MERGEABLE.has(entry.action)) {
       const since = new Date(now.getTime() - MERGE_WINDOW_MS).toISOString()
-      const recent = db.prepare(`SELECT id FROM activity_log WHERE notified_at IS NULL AND action = ? AND actor = ? AND COALESCE(actor_name, '') = ? AND COALESCE(session_id, '') = ? AND COALESCE(space_id, '') = ? AND COALESCE(detail, '') = ? AND COALESCE(ip, '') = ? AND at >= ? ORDER BY id DESC LIMIT 1`)
-        .get(entry.action, who.actor, who.name ?? '', who.sessionId ?? '', entry.spaceId ?? '', entry.detail ?? '', ip ?? '', since) as { id: number } | undefined
+      const keepFirst = KEEP_FIRST.has(entry.action)
+      const recent = db.prepare(`SELECT id FROM activity_log WHERE notified_at IS NULL AND action = ? AND actor = ? AND COALESCE(actor_name, '') = ? AND COALESCE(session_id, '') = ? AND COALESCE(space_id, '') = ? AND (? OR COALESCE(detail, '') = ?) AND COALESCE(ip, '') = ? AND at >= ? ORDER BY id DESC LIMIT 1`)
+        .get(entry.action, who.actor, who.name ?? '', who.sessionId ?? '', entry.spaceId ?? '', keepFirst ? 1 : 0, entry.detail ?? '', ip ?? '', since) as { id: number } | undefined
       if (recent) {
-        db.prepare('UPDATE activity_log SET count = count + ?, at = ?, target_name = COALESCE(?, target_name) WHERE id = ?').run(count, at, entry.target ?? null, recent.id)
+        if (keepFirst) db.prepare('UPDATE activity_log SET count = count + ?, at = ? WHERE id = ?').run(count, at, recent.id)
+        else db.prepare('UPDATE activity_log SET count = count + ?, at = ?, target_name = COALESCE(?, target_name) WHERE id = ?').run(count, at, entry.target ?? null, recent.id)
         return
       }
     }
