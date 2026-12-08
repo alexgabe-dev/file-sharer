@@ -86,6 +86,9 @@ export default function SharePage() {
     return out
   }, [current, folderById, rootId])
 
+  const pageTitle = data ? (trail.length > 0 ? trail[trail.length - 1].name : data.share.name) : null
+  useEffect(() => { if (pageTitle) document.title = `${pageTitle} – vizitor tárhely` }, [pageTitle])
+
   if (state === 'loading') return <main className="min-h-dvh bg-[#0c0e11]" />
   if (state === 'password') return <PasswordScreen title="Védett link" submitLabel="Megnyitás" onSubmit={async (password) => { await unlockPublicShare(token, password); await load() }} />
   if (state !== 'ready' || !data) return <main className="flex min-h-dvh flex-col bg-[#0c0e11] px-5 text-[#f1f1ec]"><header className="flex h-20 items-center"><Logo /></header><div className="flex flex-1 items-center justify-center pb-24 text-center"><h1 className="vz-title text-[clamp(2rem,6vw,3rem)]">{state === 'gone' ? 'A link lejárt vagy nem létezik' : 'A link most nem érhető el'}</h1></div></main>

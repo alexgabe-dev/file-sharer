@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { ArrowLeft, Link2, ChevronLeft, ChevronRight, Download, FileText, X } from 'lucide-react'
 import type { SharedFile } from '@/lib/files/types'
 import { formatSize } from '@/lib/files/utils'
+import { previewKind } from '@/lib/files/preview'
+import { DocumentPreview } from './document-preview'
 
 const SWIPE_THRESHOLD = 60
 const HORIZONTAL_DOMINANCE = 1.3
@@ -65,18 +67,22 @@ export function FileViewer({ file, onClose, onShare, onDownload, onPrevious, onN
     preload(nextFile)
   }, [previousFile, nextFile])
 
+  const docKind = file.kind === 'document' && file.downloadUrl ? previewKind(file) : null
+  const onDocError = useCallback(() => setFailed(true), [])
+
   // Keyboard navigation (ignores editable targets and key auto-repeat).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
       if (event.key === 'Escape' || (event.key === ' ' && !event.repeat && !target?.closest('video, a, button:not([data-autoclose])'))) { event.preventDefault(); onClose() }
-      else if ((event.key === 'ArrowLeft' || event.key === 'ArrowUp') && hasPrevious) { event.preventDefault(); onPrevious?.() }
-      else if ((event.key === 'ArrowRight' || event.key === 'ArrowDown') && hasNext) { event.preventDefault(); onNext?.() }
+      // In documents ↑/↓ scroll the page; ←/→ always switch files.
+      else if ((event.key === 'ArrowLeft' || (event.key === 'ArrowUp' && !docKind)) && hasPrevious) { event.preventDefault(); onPrevious?.() }
+      else if ((event.key === 'ArrowRight' || (event.key === 'ArrowDown' && !docKind)) && hasNext) { event.preventDefault(); onNext?.() }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, onPrevious, onNext, hasPrevious, hasNext])
+  }, [onClose, onPrevious, onNext, hasPrevious, hasNext, docKind])
 
   const beginGesture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'mouse') return
@@ -135,7 +141,7 @@ export function FileViewer({ file, onClose, onShare, onDownload, onPrevious, onN
 
   const transition = dragging ? 'none' : settling ? `transform ${SETTLE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)` : 'none'
 
-  return <div role="dialog" aria-modal="true" aria-label={file.name} className="vz-quicklook fixed inset-0 z-50 flex h-dvh flex-col bg-primary/[0.985] text-primary-foreground">
+  return <div role="dialog" aria-modal="true" aria-label={file.name} className="vz-quicklook fixed inset-0 z-50 flex h-dvh flex-col bg-primary text-primary-foreground">
     <div className="flex min-h-16 shrink-0 items-center justify-between border-b border-primary-foreground/10 px-4 pt-[env(safe-area-inset-top)] sm:px-8">
       <button autoFocus onClick={onClose} className="inline-flex min-h-10 items-center gap-2 text-sm text-primary-foreground/80"><ArrowLeft className="size-4" /> <span className="hidden sm:inline">{labels.back}</span></button>
       <div className="flex min-w-0 items-center gap-2"><span className="truncate text-sm font-medium">{file.name}</span>{position && <span className="shrink-0 text-xs tabular-nums text-primary-foreground/50">{position.index + 1} / {position.total}</span>}</div>
@@ -145,12 +151,16 @@ export function FileViewer({ file, onClose, onShare, onDownload, onPrevious, onN
         <button aria-label={labels.close} title={labels.close} onClick={onClose} className="rounded-lg p-2.5 text-primary-foreground/70"><X className="size-5" /></button>
       </div>
     </div>
-    <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-10" onPointerDown={beginGesture} onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={endGesture} style={{ touchAction: file.kind === 'video' ? 'auto' : 'pan-y' }}>
+    {docKind && !failed ? <div className="relative min-h-0 flex-1 px-3 pt-3 sm:px-20 sm:pt-6">
+      {hasPrevious && <button type="button" aria-label={labels.previous} title={labels.previous} onClick={onPrevious} className="absolute left-3 top-1/2 z-10 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-primary-foreground/10 text-primary-foreground/75 backdrop-blur-sm transition hover:bg-primary-foreground/20 hover:text-primary-foreground sm:flex"><ChevronLeft className="size-5" /></button>}
+      {hasNext && <button type="button" aria-label={labels.next} title={labels.next} onClick={onNext} className="absolute right-3 top-1/2 z-10 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-primary-foreground/10 text-primary-foreground/75 backdrop-blur-sm transition hover:bg-primary-foreground/20 hover:text-primary-foreground sm:flex"><ChevronRight className="size-5" /></button>}
+      <DocumentPreview key={file.id} url={file.downloadUrl!} kind={docKind} sizeBytes={file.sizeBytes} onError={onDocError} />
+    </div> : <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-10" onPointerDown={beginGesture} onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={endGesture} style={{ touchAction: file.kind === 'video' ? 'auto' : 'pan-y' }}>
       {hasPrevious && <button type="button" aria-label={labels.previous} title={labels.previous} onClick={onPrevious} className="absolute left-3 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-primary-foreground/10 text-primary-foreground/75 backdrop-blur-sm transition hover:bg-primary-foreground/20 hover:text-primary-foreground active:scale-95 sm:left-5"><ChevronLeft className="size-5" /></button>}
       {hasNext && <button type="button" aria-label={labels.next} title={labels.next} onClick={onNext} className="absolute right-3 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-primary-foreground/10 text-primary-foreground/75 backdrop-blur-sm transition hover:bg-primary-foreground/20 hover:text-primary-foreground active:scale-95 sm:right-5"><ChevronRight className="size-5" /></button>}
       <div className="flex h-full w-full items-center justify-center will-change-transform" style={{ transform: `translate3d(${dragX}px, 0, 0)`, transition }}>
         {file.src && !failed ? file.kind === 'video' ? <video key={file.id} src={file.src} controls poster={file.thumbnailUrl} onError={() => setFailed(true)} className="max-h-full max-w-full rounded-lg" /> : <img key={file.id} src={file.src} alt={file.name} onError={() => setFailed(true)} className="max-h-full max-w-full rounded-lg object-contain" /> : <div className="flex flex-col items-center gap-4 text-center"><FileText className="size-16 stroke-[1.2] text-primary-foreground/60" /><div><p className="font-medium">{file.name}</p><p className="mt-1 text-sm text-primary-foreground/60">{failed ? labels.unavailable : (meta ?? `${formatSize(file.sizeBytes)} · ${file.uploadedLabel}`)}</p></div>{!hideDownload && <button onClick={onDownload} className="mt-1 inline-flex items-center gap-2 rounded-lg bg-primary-foreground/10 px-4 py-2 text-sm font-medium text-primary-foreground transition hover:bg-primary-foreground/20"><Download className="size-4" /> {labels.download}</button>}</div>}
       </div>
-    </div>
+    </div>}
   </div>
 }
