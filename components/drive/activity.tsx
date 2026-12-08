@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, ArrowRightLeft, ChevronDown, FolderPlus, Inbox, KeyRound, Link2, Loader2, LogIn, LogOut, Monitor, Pencil, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, ChevronDown, FolderPlus, Inbox, KeyRound, Link2, Loader2, LogIn, LogOut, Monitor, MonitorSmartphone, Pencil, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react'
 import { listActivity, listSessions, revokeOtherSessions, revokeSession, type ActivityEntry, type SessionInfo } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 
@@ -108,7 +108,10 @@ export function ActivityView({ notify }: { notify: (message: string) => void }) 
     <section className="vz-panel overflow-hidden" aria-labelledby="devices-title">
       <div className="vz-bar flex items-center gap-3 px-3.5 py-2.5">
         <h2 id="devices-title" className="vz-path flex-1 px-3 py-1">bejelentkezett eszközök</h2>
-        {others > 0 && <button onClick={signOutOthers} className="shrink-0 rounded-[4px] px-2.5 py-2 text-xs text-[#ff7a6b] transition hover:bg-[#ff5f5714]"><span className="sm:hidden">Többi kijelentkeztetése</span><span className="max-sm:hidden">Kijelentkeztetés mindenhol máshol</span></button>}
+        {others > 0 && <button onClick={signOutOthers} aria-label={`Kijelentkeztetés minden más eszközről (${others})`} title={`Kijelentkeztetés minden más eszközről (${others})`} className="vz-signout-all group relative flex size-10 shrink-0 items-center justify-center rounded-full border border-[#ff5c3533] bg-[#ff5c350d] text-[#ff8a6b] transition hover:border-[#ff5c35] hover:bg-[#ff5c351f] hover:text-[#ffb39e] hover:shadow-[0_0_0_4px_#ff5c3514,0_6px_20px_-6px_#ff5c3580] active:scale-95">
+          <MonitorSmartphone className="size-[18px] transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-110" strokeWidth={1.75} />
+          <span className="vz-signout-badge absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#ff5c35] px-1 text-[0.625rem] font-semibold tabular-nums text-white ring-2 ring-[#111419]">{others}</span>
+        </button>}
       </div>
       {sessions === null ? <ListSkeleton rows={2} /> : <ul className="p-1.5">{(allDevices ? sessions : sessions.slice(0, 5)).map((session) => {
         const Icon = session.device?.mobile ? Smartphone : Monitor
@@ -119,7 +122,7 @@ export function ActivityView({ notify }: { notify: (message: string) => void }) 
             <p className="truncate text-xs text-[#7d878e]">{session.role === 'owner' ? 'Tulajdonos' : 'Közös jelszó'} · {ago(session.lastSeenAt)}{session.ip ? ` · ${session.ip}` : ''}</p>
             {!session.device && <p className="truncate text-xs text-[#6b747b]">Az eszköz adatai a következő belépéskor látszanak</p>}
           </div>
-          {!session.current && <button onClick={() => signOut(session)} aria-label="Kijelentkeztetés" title="Kijelentkeztetés" className="flex shrink-0 items-center gap-1.5 rounded-[4px] px-2.5 py-2 text-xs text-[#a8aeb2] transition hover:bg-[#ffffff0a] hover:text-[#ff7a6b] max-sm:size-10 max-sm:justify-center max-sm:px-0"><LogOut className="size-4 sm:hidden" /><span className="max-sm:hidden">Kijelentkeztetés</span></button>}
+          {!session.current && <button onClick={() => signOut(session)} aria-label="Kijelentkeztetés erről az eszközről" title="Kijelentkeztetés erről az eszközről" className="group flex size-10 shrink-0 items-center justify-center rounded-full text-[#8f989e] transition hover:bg-[#ff5c3514] hover:text-[#ff8a6b] hover:shadow-[0_0_0_1px_#ff5c3540] active:scale-95"><LogOut className="size-[17px] transition-transform duration-300 group-hover:translate-x-0.5" strokeWidth={1.75} /></button>}
         </li>
       })}</ul>}
       {sessions && sessions.length > 5 && !allDevices && <button onClick={() => setAllDevices(true)} className="flex w-full items-center justify-center gap-1.5 border-t border-[#ffffff0a] py-3 text-xs text-[#9aa4aa] transition hover:text-[#f1f1ec]"><ChevronDown className="size-3.5" /> Mind a {sessions.length} eszköz</button>}
