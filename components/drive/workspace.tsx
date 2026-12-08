@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Info, Keyboard, Link2, List, Menu, Scissors, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Info, ListChecks, Check, Minus, Keyboard, Link2, List, Menu, Scissors, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react'
 import { useFileSpace } from '@/lib/files/use-file-space'
 import type { Folder, SharedFile } from '@/lib/files/types'
 import { downloadFile } from '@/lib/files/share'
@@ -631,6 +631,16 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const tabTitle = searching ? `„${query.trim()}”` : nav.section === 'drive' ? (nav.folderId ? folderById.get(nav.folderId)?.name : undefined) ?? (summary.kind === 'drive' ? 'Saját meghajtó' : summary.name) : { starred: 'Csillagozott', recent: 'Legutóbbiak', shared: 'Megosztott linkek', trash: 'Kuka', drive: '' }[nav.section]
   useEffect(() => { document.title = `${tabTitle} – vizitor tárhely` }, [tabTitle])
 
+  // ---- Select all (header checkbox, toolbar button, ⌘/Ctrl+A) -----------------
+  const allSelected = orderedKeys.length > 0 && orderedKeys.every((key) => selected.has(key))
+  const someSelected = !allSelected && orderedKeys.some((key) => selected.has(key))
+  const selectAll = useCallback(() => setSelected(new Set(orderedKeys)), [orderedKeys])
+  const selectAllBox = <button type="button" role="checkbox" aria-checked={allSelected ? true : someSelected ? 'mixed' : false} aria-label={allSelected ? 'Kijelölés megszüntetése' : 'Összes kijelölése'} title={allSelected ? 'Kijelölés megszüntetése' : `Összes kijelölése (${K.mod}A)`}
+    onClick={(event) => { event.preventDefault(); if (allSelected) setSelected(new Set()); else selectAll() }}
+    className={`flex size-5 shrink-0 items-center justify-center rounded-md border transition ${allSelected || someSelected ? 'border-[#ff5c35] bg-[#ff5c35] text-[#1c1612]' : 'border-[#7d878e66] hover:border-[#ff5c35]'}`}>
+    {allSelected ? <Check className="size-3.5" strokeWidth={3} /> : someSelected ? <Minus className="size-3.5" strokeWidth={3} /> : null}
+  </button>
+
   // ---- Details panel target: the selection, else the open folder --------------
   const detailsTarget = useMemo<{ target: DetailsTarget; location: string | null; parent: string | null | undefined; item: Item | null } | null>(() => {
     if (!details) return null
@@ -732,8 +742,9 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
           </div>
 
           {view === 'list' && totalShown > 0 ? <div className="hidden h-[41px] grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto] items-center gap-4 border-b border-[#ffffff0d] px-6 text-[0.6875rem] uppercase tracking-[0.1em] text-[#7d878e] md:grid" role="row">
-            <span className="w-5" /><button onClick={() => setSort('name')} className="flex items-center gap-1.5 text-left uppercase hover:text-[#f1f1ec]">Név {sortIcon('name')}</button><span>Típus</span><button onClick={() => setSort('modified')} className="flex items-center gap-1.5 uppercase hover:text-[#f1f1ec]">Módosítva {sortIcon('modified')}</button><button onClick={() => setSort('size')} className="flex items-center justify-end gap-1.5 uppercase hover:text-[#f1f1ec]">Méret {sortIcon('size')}</button><span className="w-8" />
+            {selectAllBox}<button onClick={() => setSort('name')} className="flex items-center gap-1.5 text-left uppercase hover:text-[#f1f1ec]">Név {sortIcon('name')}</button><span>Típus</span><button onClick={() => setSort('modified')} className="flex items-center gap-1.5 uppercase hover:text-[#f1f1ec]">Módosítva {sortIcon('modified')}</button><button onClick={() => setSort('size')} className="flex items-center justify-end gap-1.5 uppercase hover:text-[#f1f1ec]">Méret {sortIcon('size')}</button><span className="w-8" />
           </div> : <div className="flex h-[41px] items-center justify-end gap-3 border-b border-[#ffffff0d] px-4 text-[0.6875rem] uppercase tracking-[0.1em] text-[#7d878e]">
+            {totalShown > 0 && <label className="mr-auto flex cursor-pointer items-center gap-2.5 pl-[7px] normal-case tracking-normal hover:text-[#f1f1ec]">{selectAllBox}<span className="text-[0.75rem]">Összes</span></label>}
             <span>Rendezés</span>
             {(['name', 'modified', 'size'] as const).map((key) => <button key={key} onClick={() => setSort(key)} className={`flex items-center gap-1 uppercase transition hover:text-[#f1f1ec] ${sortKey === key ? 'text-[#ff5c35]' : ''}`}>{{ name: 'Név', modified: 'Dátum', size: 'Méret' }[key]}{sortIcon(key)}</button>)}
           </div>}
@@ -778,6 +789,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       <button onClick={() => setSelected(new Set())} aria-label="Kijelölés megszüntetése" title="Kijelölés megszüntetése (Esc)" className="flex size-9 items-center justify-center rounded-full text-[#a8aeb2] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]"><X className="size-4" /></button>
       <span className="whitespace-nowrap px-2 text-sm tabular-nums" title={selectedBytes > 0 ? formatBytes(selectedBytes) : undefined}><span className="text-[#ff5c35]">{selection.count}</span> kijelölve</span>
       <span className="mx-1.5 h-5 w-px bg-[#ffffff14]" aria-hidden />
+      {!allSelected && <ToolbarButton icon={ListChecks} label={`Összes kijelölése (${K.mod}A)`} onClick={selectAll} />}
       {inTrash ? <>
         <ToolbarButton icon={RotateCcw} label="Visszaállítás" onClick={() => restoreKeys([...selected])} />
         <ToolbarButton icon={Trash2} label="Végleges törlés" danger onClick={() => setDialog({ type: 'purge', keys: [...selected] })} />
