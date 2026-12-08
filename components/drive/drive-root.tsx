@@ -6,7 +6,7 @@ import { useAuth } from '@/lib/auth/auth'
 import { ApiError } from '@/lib/api/client'
 import { listSpaces, lockSpace, unlockSpace, type SpaceSummary } from '@/lib/drive/api'
 import { Logo, type Section } from './chrome'
-import { DriveWorkspace } from './workspace'
+import { DriveWorkspace, type Clipboard } from './workspace'
 
 function loginError(error: unknown) {
   if (error instanceof ApiError) {
@@ -60,6 +60,7 @@ export function DriveRoot() {
   const [spaces, setSpaces] = useState<SpaceSummary[] | null>(null)
   const [activeToken, setActiveToken] = useState<string | null>(readSpaceParam)
   const [failed, setFailed] = useState(false)
+  const [clipboard, setClipboard] = useState<Clipboard>(null)
 
   const loadSpaces = useCallback(async () => {
     try { setSpaces(await listSpaces()); setFailed(false) } catch { setFailed(true) }
@@ -94,7 +95,7 @@ export function DriveRoot() {
     return <PasswordScreen key={active.token} title={active.name} subtitle="Védett mappa" submitLabel="Feloldás" onBack={back} onSubmit={async (password) => { await unlockSpace(active.token, password); await loadSpaces() }} />
   }
 
-  return <DriveWorkspace key={active.token} space={active} spaces={spaces} isOwner={auth.role === 'owner'} onSpace={goTo}
+  return <DriveWorkspace key={active.token} space={active} spaces={spaces} isOwner={auth.role === 'owner'} onSpace={goTo} clipboard={clipboard} onClipboard={setClipboard}
     onSpacesChanged={async (next) => { await loadSpaces(); if (next) goTo(next); else if (next === null && fallback) goTo(fallback.token) }}
     onLock={async (token) => { try { await lockSpace(token) } finally { if (token === active.token && fallback && fallback.token !== token) goTo(fallback.token); await loadSpaces() } }}
     onLogout={() => { void auth.logout(); window.history.replaceState(null, '', window.location.pathname) }} />

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type Database from 'better-sqlite3'
 import { ApiError } from '../errors'
 import { availableBytes } from '../ops/disk'
 import { actorOf, logActivity } from '../activity'
+import { spaceAccess } from '../auth/access'
 import type { config } from '../config'
 import type { FileStorage } from '../storage/file-storage'
 import { chunked, cleanName, FILE_SELECT, fileResponse, FOLDER_SELECT, folderResponse, folderSubtreeIds, isAncestorOrSelf, type FileRow, type FolderRow, type SpaceRow } from './model'
@@ -224,8 +225,9 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
 
   app.post('/api/v1/spaces/:token/move', async (request) => {
     const found = spaceOf(request)
-    const body = (request.body ?? {}) as IdsBody & { targetFolderId?: unknown }
+    const body = (request.body ?? {}) as IdsBody & { targetFolderId?: unknown; targetSpace?: unknown }
     const { ids, folderIds } = requireIds(body)
+    if (body.targetSpace !== undefined && body.targetSpace !== null && body.targetSpace !== found.public_token) return moveAcross(request, found, ids, folderIds, body.targetSpace, body.targetFolderId)
     const target = targetFolder(found.id, body.targetFolderId)
     const now = new Date().toISOString()
     const names: string[] = []
@@ -248,6 +250,79 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
     if (names.length) logActivity(db, actorOf(request), { action: 'move', spaceId: found.id, target: names[0], count: names.length, detail: target?.name ?? null }, request.ip)
     return { moved: ids.length + folderIds.length }
   })
+
+  const isProtected = (row: SpaceRow) => row.kind === 'vault' || (Boolean(settings.vaultSpaceToken) && row.public_token === settings.vaultSpaceToken)
+
+  /**
+   * Move between spaces (drive ⇄ protected folders). Storage keys are global, so only rows change:
+   * the items, their whole subtree, and what points at them. Links never follow an item into a
+   * protected folder — they are revoked, so nothing inside a vault stays reachable from outside.
+   */
+  function moveAcross(request: FastifyRequest, source: SpaceRow, ids: string[], folderIds: string[], targetToken: unknown, targetFolderId: unknown) {
+    if (!settings.authDisabled && request.accessSession?.scope !== 'owner') throw new ApiError(403, 'FORBIDDEN', 'Only the owner can move items between folders like this.')
+    if (typeof targetToken !== 'string') throw new ApiError(400, 'INVALID_FOLDER', 'The target space is invalid.')
+    const dest = requireSpace(targetToken)
+    const access = spaceAccess(db, settings, request.accessSession, dest)
+    if (access === 'hidden') throw new ApiError(404, 'SPACE_NOT_FOUND', 'This shared space does not exist.')
+    if (access === 'locked') throw new ApiError(423, 'SPACE_LOCKED', 'This folder is locked.')
+    const target = targetFolder(dest.id, targetFolderId)
+    const intoProtected = isProtected(dest)
+    const now = new Date().toISOString()
+    const names: string[] = []
+    let movedBytes = 0
+    let revokedLinks = 0
+    db.transaction(() => {
+      const fileIds: string[] = []
+      const allFolderIds: string[] = []
+      for (const id of ids) {
+        const file = loadFile(source.id, id)
+        if (file.deleted_at) continue
+        db.prepare('UPDATE files SET space_id = ?, folder_id = ?, updated_at = ? WHERE id = ?').run(dest.id, target?.id ?? null, now, file.id)
+        fileIds.push(file.id)
+        movedBytes += file.size_bytes
+        names.push(file.original_name)
+      }
+      for (const id of folderIds) {
+        const folder = loadFolder(source.id, id)
+        if (folder.deleted_at) continue
+        const subtree = folderSubtreeIds(db, folder.id)
+        const name = availableFolderName(dest.id, target?.id ?? null, folder.name)
+        for (const part of chunked(subtree)) {
+          const marks = part.map(() => '?').join(',')
+          db.prepare(`UPDATE folders SET space_id = ? WHERE id IN (${marks})`).run(dest.id, ...part)
+          const inner = db.prepare(`SELECT id, size_bytes, deleted_at FROM files WHERE folder_id IN (${marks})`).all(...part) as Array<{ id: string; size_bytes: number; deleted_at: string | null }>
+          for (const row of inner) { fileIds.push(row.id); if (!row.deleted_at) movedBytes += row.size_bytes }
+          db.prepare(`UPDATE files SET space_id = ? WHERE folder_id IN (${marks})`).run(dest.id, ...part)
+          // An upload still running into this tree finishes in the source space's root instead.
+          db.prepare(`UPDATE upload_sessions SET folder_id = NULL WHERE folder_id IN (${marks})`).run(...part)
+        }
+        db.prepare('UPDATE folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?').run(target?.id ?? null, name, now, folder.id)
+        allFolderIds.push(...subtree)
+        names.push(name)
+      }
+      for (const part of chunked(fileIds)) {
+        const marks = part.map(() => '?').join(',')
+        if (intoProtected) revokedLinks += db.prepare(`UPDATE share_links SET revoked_at = ? WHERE file_id IN (${marks}) AND revoked_at IS NULL`).run(now, ...part).changes
+        else db.prepare(`UPDATE share_links SET space_id = ? WHERE file_id IN (${marks})`).run(dest.id, ...part)
+      }
+      for (const part of chunked(allFolderIds)) {
+        const marks = part.map(() => '?').join(',')
+        if (intoProtected) {
+          revokedLinks += db.prepare(`UPDATE share_links SET revoked_at = ? WHERE folder_id IN (${marks}) AND revoked_at IS NULL`).run(now, ...part).changes
+          revokedLinks += db.prepare(`UPDATE upload_requests SET revoked_at = ? WHERE folder_id IN (${marks}) AND revoked_at IS NULL`).run(now, ...part).changes
+        } else {
+          db.prepare(`UPDATE share_links SET space_id = ? WHERE folder_id IN (${marks})`).run(dest.id, ...part)
+          db.prepare(`UPDATE upload_requests SET space_id = ? WHERE folder_id IN (${marks})`).run(dest.id, ...part)
+        }
+      }
+    })()
+    if (names.length) {
+      const entry = { action: 'move' as const, target: names[0], count: names.length }
+      logActivity(db, actorOf(request), { ...entry, spaceId: source.id, detail: target ? `${dest.name} / ${target.name}` : dest.name }, request.ip)
+      logActivity(db, actorOf(request), { ...entry, spaceId: dest.id, detail: target?.name ?? null }, request.ip)
+    }
+    return { moved: names.length, movedBytes, revokedLinks, targetSpace: dest.public_token }
+  }
 
   // ---- Trash lifecycle ---------------------------------------------------------
 

@@ -11,6 +11,9 @@ export function Logo({ className = 'h-[22px]' }: { className?: string }) {
   return <img src="/vizitor-logo-orange.svg" alt="vizitor" width={70} height={22} className={`${className} w-auto select-none`} draggable={false} />
 }
 
+/** Drag payload of files/folders moved inside the drive (keys like "f:id" / "d:id"). */
+export const ITEMS_MIME = 'application/x-vizitor-items'
+
 export type Section = 'drive' | 'starred' | 'recent' | 'shared' | 'activity' | 'trash'
 
 const sections: Array<{ id: Section; label: string; icon: typeof HardDrive; ownerOnly?: boolean }> = [
@@ -22,9 +25,9 @@ const sections: Array<{ id: Section; label: string; icon: typeof HardDrive; owne
   { id: 'trash', label: 'Kuka', icon: Trash2 },
 ]
 
-export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSection, onSpace, onLock, onLogout, onNewVault, onVaultSettings, newButton }: {
+export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSection, onSpace, onLock, onLogout, onNewVault, onVaultSettings, onDropItems, newButton }: {
   spaces: SpaceSummary[]; activeToken: string; section: Section; isOwner: boolean; usage: Usage | null
-  onSection: (section: Section) => void; onSpace: (token: string) => void; onLock: (token: string) => void; onLogout: () => void; onNewVault?: () => void; onVaultSettings?: (space: SpaceSummary) => void; newButton: ReactNode
+  onSection: (section: Section) => void; onSpace: (token: string) => void; onLock: (token: string) => void; onLogout: () => void; onNewVault?: () => void; onVaultSettings?: (space: SpaceSummary) => void; onDropItems?: (token: string, keys: string[]) => void; newButton: ReactNode
 }) {
   const active = spaces.find((space) => space.token === activeToken)
   const others = spaces.filter((space) => space.kind !== 'drive')
@@ -35,6 +38,15 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
   const meter = !usage ? null : total
     ? { label: 'Tárhely', title: 'Minden mappa együtt, a kukával', used: total.usedBytes, fill: total.usedBytes + total.trashBytes, capacity: total.diskFreeBytes !== null ? total.usedBytes + total.trashBytes + total.diskFreeBytes : usage.quotaBytes, files: total.fileCount, free: total.diskFreeBytes }
     : { label: active?.name ?? 'Tárhely', title: 'Ennek a tárhelynek a foglaltsága', used: usage.usedBytes, fill: usage.usedBytes, capacity: usage.quotaBytes, files: usage.fileCount, free: null }
+  // Dragging files onto another place in the sidebar moves them there (drive ⇄ protected folders).
+  const [dropToken, setDropToken] = useState<string | null>(null)
+  const driveToken = spaces.find((space) => space.kind === 'drive')?.token
+  const dropProps = (token: string | undefined) => !onDropItems || !token || token === activeToken ? {} : {
+    onDragOver: (event: React.DragEvent) => { if (!event.dataTransfer.types.includes(ITEMS_MIME)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropToken(token) },
+    onDragLeave: (event: React.DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropToken(null) },
+    onDrop: (event: React.DragEvent) => { const raw = event.dataTransfer.getData(ITEMS_MIME); setDropToken(null); if (!raw) return; event.preventDefault(); onDropItems(token, JSON.parse(raw) as string[]) },
+    'data-drop': dropToken === token ? 'true' : undefined,
+  }
   const percent = meter && meter.capacity > 0 ? Math.min(100, (meter.fill / meter.capacity) * 100) : 0
   return <div className="flex h-full flex-col">
     <div className="flex h-16 items-center gap-3 px-5"><Logo /><span className="vz-eyebrow pt-1 text-[0.625rem]">tárhely</span></div>
@@ -42,12 +54,12 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
     <nav aria-label="Navigáció" className="space-y-0.5 px-3">
       {sections.filter((item) => isOwner || !item.ownerOnly).map((item) => {
         const current = !inProtected && section === item.id
-        return <button key={item.id} onClick={() => onSection(item.id)} aria-current={current ? 'page' : undefined} className="vz-nav-item"><item.icon className="size-[18px] shrink-0" strokeWidth={1.75} />{item.label}</button>
+        return <button key={item.id} onClick={() => onSection(item.id)} aria-current={current ? 'page' : undefined} className="vz-nav-item data-[drop=true]:bg-[#ff5c3524] data-[drop=true]:ring-1 data-[drop=true]:ring-[#ff5c35]" {...(item.id === 'drive' ? dropProps(driveToken) : {})}><item.icon className="size-[18px] shrink-0" strokeWidth={1.75} />{item.label}</button>
       })}
     </nav>
     {(others.length > 0 || onNewVault) && <div className="mt-6 px-3">
       <div className="flex items-center justify-between pb-2 pl-3 pr-1.5"><p className="vz-eyebrow">Védett mappák</p>{onNewVault && <button onClick={onNewVault} aria-label="Új védett mappa" title="Új védett mappa" className="flex size-6 items-center justify-center rounded-[4px] text-[#7d878e] transition hover:bg-[#ffffff0d] hover:text-[#ff5c35]"><Plus className="size-3.5" /></button>}</div>
-      {others.map((space) => <div key={space.token} className="group relative">
+      {others.map((space) => <div key={space.token} className="group relative rounded-[6px] data-[drop=true]:bg-[#ff5c3524] data-[drop=true]:ring-1 data-[drop=true]:ring-[#ff5c35]" {...dropProps(space.token)}>
         <button onClick={() => onSpace(space.token)} aria-current={space.token === activeToken ? 'page' : undefined} className={`vz-nav-item ${space.custom && onVaultSettings && !space.locked ? 'pr-16' : 'pr-10'}`}>
           {space.locked ? <Lock className="size-[18px] shrink-0" strokeWidth={1.75} /> : <Unlock className="size-[18px] shrink-0" strokeWidth={1.75} />}<span className="truncate">{space.name}</span>
         </button>
