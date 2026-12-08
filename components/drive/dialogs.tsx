@@ -1,12 +1,12 @@
 'use client'
 
 import { Dialog } from '@base-ui/react/dialog'
-import { AlertTriangle, Check, ChevronRight, Copy, HardDrive, Inbox, Link2, Loader2, Lock, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Copy, HardDrive, Inbox, Link2, Loader2, Lock, Trash2, Unlock } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Folder } from '@/lib/files/types'
 import { FolderGlyph } from './file-icon'
 import { compareNames, formatExpiry } from '@/lib/drive/format'
-import { createRequest, createShare, createVault, deleteVault, listRequests, listShares, requestUrl, revokeRequest, revokeShare, shareUrl, updateShare, updateVault, type ShareLink, type SpaceSummary, type UploadRequest } from '@/lib/drive/api'
+import { createRequest, createShare, createVault, deleteVault, listFolders, listRequests, listShares, unlockSpace, requestUrl, revokeRequest, revokeShare, shareUrl, updateShare, updateVault, type ShareLink, type SpaceSummary, type UploadRequest } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 
 export function Modal({ open, onOpenChange, title, description, children, wide = false, initialFocus }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: ReactNode; children: ReactNode; wide?: boolean | 'xl'; initialFocus?: React.RefObject<HTMLElement | null> }) {
@@ -68,33 +68,90 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
   </Modal>
 }
 
-/** Folder picker: browse the tree and move into the current location. */
-export function MoveDialog({ open, onOpenChange, folders, movingFolderIds, sourceFolderIds, startFolderId, count, rootLabel = 'Saját meghajtó', onMove }: { open: boolean; onOpenChange: (open: boolean) => void; folders: Folder[]; movingFolderIds: string[]; sourceFolderIds: Array<string | null>; startFolderId: string | null; count: number; rootLabel?: string; onMove: (targetId: string | null) => Promise<void> }) {
+/**
+ * Folder picker: choose a place (the drive or a protected folder), browse its tree and move into
+ * the current location. A locked protected folder is unlocked right here with its password.
+ */
+export function MoveDialog({ open, onOpenChange, folders, movingFolderIds, sourceFolderIds, startFolderId, count, rootLabel = 'Saját meghajtó', places = [], currentToken, startToken, onUnlocked, onMove }: { open: boolean; onOpenChange: (open: boolean) => void; folders: Folder[]; movingFolderIds: string[]; sourceFolderIds: Array<string | null>; startFolderId: string | null; count: number; rootLabel?: string; places?: SpaceSummary[]; currentToken?: string; startToken?: string; onUnlocked?: () => void; onMove: (targetId: string | null, targetToken?: string) => Promise<void> }) {
+  const [place, setPlace] = useState<string | undefined>(startToken ?? currentToken)
   const [location, setLocation] = useState<string | null>(startFolderId)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { if (open) { setLocation(startFolderId); setBusy(false) } }, [open, startFolderId])
-  const byId = useMemo(() => new Map(folders.map((folder) => [folder.id, folder])), [folders])
+  const [other, setOther] = useState<{ token: string; folders: Folder[] } | null>(null)
+  const [opened, setOpened] = useState<Set<string>>(new Set())
+  const [password, setPassword] = useState('')
+  const [unlockError, setUnlockError] = useState<string | null>(null)
+  const passwordRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const initial = startToken ?? currentToken
+    setPlace(initial); setLocation(initial === currentToken ? startFolderId : null); setBusy(false); setOther(null); setPassword(''); setUnlockError(null)
+  }, [open, startFolderId, startToken, currentToken])
+  const across = place !== undefined && place !== currentToken
+  const target = places.find((item) => item.token === place)
+  const locked = across && Boolean(target?.locked) && !opened.has(place!)
+  const loading = across && !locked && other?.token !== place
+  useEffect(() => {
+    if (!open || !across || locked || other?.token === place) return
+    let live = true
+    listFolders(place!).then((rows) => { if (live) setOther({ token: place!, folders: rows.map((row) => ({ id: row.id, name: row.name, tone: '', parentId: row.parentId ?? null })) }) }).catch((err) => { if (live) setUnlockError(errorMessage(err)) })
+    return () => { live = false }
+  }, [open, across, locked, place, other?.token])
+  const tree = across ? (other?.token === place ? other.folders : []) : folders
+  const byId = useMemo(() => new Map(tree.map((folder) => [folder.id, folder])), [tree])
   // A folder can never move into itself or a descendant: hide that whole subtree.
   const blocked = useMemo(() => {
-    const out = new Set(movingFolderIds)
+    const out = new Set(across ? [] : movingFolderIds)
     let grew = true
-    while (grew) { grew = false; for (const folder of folders) if (folder.parentId && out.has(folder.parentId) && !out.has(folder.id)) { out.add(folder.id); grew = true } }
+    while (grew) { grew = false; for (const folder of tree) if (folder.parentId && out.has(folder.parentId) && !out.has(folder.id)) { out.add(folder.id); grew = true } }
     return out
-  }, [folders, movingFolderIds])
-  const children = useMemo(() => folders.filter((folder) => (folder.parentId ?? null) === location && !blocked.has(folder.id)).sort((a, b) => compareNames(a.name, b.name)), [folders, location, blocked])
+  }, [tree, movingFolderIds, across])
+  const children = useMemo(() => tree.filter((folder) => (folder.parentId ?? null) === location && !blocked.has(folder.id)).sort((a, b) => compareNames(a.name, b.name)), [tree, location, blocked])
   // Everything selected already lives here: moving would change nothing.
-  const alreadyHere = sourceFolderIds.length > 0 && sourceFolderIds.every((id) => id === location)
+  const alreadyHere = !across && sourceFolderIds.length > 0 && sourceFolderIds.every((id) => id === location)
   const trail: Folder[] = []
   for (let cursor = location ? byId.get(location) : undefined; cursor; cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined) trail.unshift(cursor)
+  const choose = (token: string) => { if (token === place) return; setPlace(token); setLocation(token === currentToken ? startFolderId : null); setPassword(''); setUnlockError(null); window.requestAnimationFrame(() => passwordRef.current?.focus()) }
+  const unlock = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!place || !password || busy) return
+    setBusy(true); setUnlockError(null)
+    try { await unlockSpace(place, password); setOpened((value) => new Set(value).add(place)); setPassword(''); onUnlocked?.() } catch (err) { setUnlockError(errorMessage(err)) } finally { setBusy(false) }
+  }
+  const placeLabel = (item: SpaceSummary) => item.kind === 'drive' ? 'Saját meghajtó' : item.name
+  const rootName = across ? (target ? placeLabel(target) : '') : rootLabel
+  const RootIcon = across && target?.kind !== 'drive' ? Lock : HardDrive
   return <Modal open={open} onOpenChange={onOpenChange} title={`${count} elem áthelyezése`} wide>
-    <nav aria-label="Hely" className="vz-path mt-4 flex flex-wrap items-center gap-1 px-2 py-1.5">
-      <button onClick={() => setLocation(null)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-medium hover:bg-secondary"><HardDrive className="size-4" /> {rootLabel}</button>
-      {trail.map((folder) => <span key={folder.id} className="inline-flex items-center gap-1"><ChevronRight className="size-3.5 text-muted-foreground" /><button onClick={() => setLocation(folder.id)} className="rounded-lg px-2 py-1 font-medium hover:bg-secondary">{folder.name}</button></span>)}
-    </nav>
-    <ul className="mt-3 h-64 overflow-y-auto rounded-[10px] border border-border bg-[#111419] p-1">
-      {children.length === 0 ? <li className="flex h-full items-center justify-center text-sm text-muted-foreground">Nincsenek almappák</li> : children.map((folder) => <li key={folder.id}><button onClick={() => setLocation(folder.id)} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-[#ff5c3512]"><FolderGlyph className="h-5 w-[25px]" /><span className="min-w-0 flex-1 truncate">{folder.name}</span><ChevronRight className="size-4 text-muted-foreground" /></button></li>)}
-    </ul>
-    <div className="mt-5 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close>{alreadyHere && <span className="mr-auto self-center text-sm text-muted-foreground">Már ebben a mappában van.</span>}<button disabled={busy || alreadyHere} onClick={async () => { setBusy(true); try { await onMove(location); onOpenChange(false) } catch { /* shown by caller */ } finally { setBusy(false) } }} className={primaryButton}>{busy && <Loader2 className="size-4 animate-spin" />}Áthelyezés ide</button></div>
+    {places.length > 1 && <div role="tablist" aria-label="Hová" className="mt-4 flex flex-wrap gap-1.5">
+      {places.map((item) => {
+        const active = item.token === place
+        const isLocked = item.locked && !opened.has(item.token)
+        return <button key={item.token} role="tab" aria-selected={active} onClick={() => choose(item.token)} className={`inline-flex h-9 items-center gap-2 rounded-[6px] border px-3 text-sm transition ${active ? 'border-[#ff5c35] bg-[#ff5c3514] text-[#f1f1ec]' : 'border-border text-muted-foreground hover:border-[#ffffff2e] hover:text-foreground'}`}>
+          {item.kind === 'drive' ? <HardDrive className="size-4" /> : isLocked ? <Lock className="size-4" /> : <Unlock className="size-4" />}{placeLabel(item)}{item.token === currentToken && <span className="text-xs text-muted-foreground">· itt vagy</span>}
+        </button>
+      })}
+    </div>}
+    {locked ? <form onSubmit={unlock} className="mt-3 flex h-[calc(16rem+2.75rem+0.75rem)] flex-col items-center justify-center rounded-[10px] border border-border bg-[#111419] px-6 text-center">
+      <span className="flex size-11 items-center justify-center rounded-full bg-[#ff5c3514] text-[#ff5c35]"><Lock className="size-5" /></span>
+      <p className="mt-3 font-medium">{target?.name} zárolva van</p>
+      <p className="mt-1 text-sm text-muted-foreground">Add meg a jelszavát, és utána kiválaszthatod, melyik mappájába kerüljenek.</p>
+      <div className="mt-4 flex w-full max-w-sm gap-2">
+        <input ref={passwordRef} type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Jelszó" autoComplete="current-password" aria-label={`${target?.name} jelszava`} className="h-10 min-w-0 flex-1 rounded-[6px] border border-input bg-[#0c0e11] px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+        <button type="submit" disabled={!password || busy} className={primaryButton}>{busy && <Loader2 className="size-4 animate-spin" />}Feloldás</button>
+      </div>
+      {unlockError && <p role="alert" className="mt-2 text-sm text-destructive">{unlockError}</p>}
+    </form> : <>
+      <nav aria-label="Hely" className="vz-path mt-3 flex flex-wrap items-center gap-1 px-2 py-1.5">
+        <button onClick={() => setLocation(null)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-medium hover:bg-secondary"><RootIcon className="size-4" /> {rootName}</button>
+        {trail.map((folder) => <span key={folder.id} className="inline-flex items-center gap-1"><ChevronRight className="size-3.5 text-muted-foreground" /><button onClick={() => setLocation(folder.id)} className="rounded-lg px-2 py-1 font-medium hover:bg-secondary">{folder.name}</button></span>)}
+      </nav>
+      <ul className="mt-3 h-64 overflow-y-auto rounded-[10px] border border-border bg-[#111419] p-1">
+        {loading ? <li className="flex h-full items-center justify-center text-muted-foreground"><Loader2 className="size-5 animate-spin" /></li>
+          : children.length === 0 ? <li className="flex h-full items-center justify-center text-sm text-muted-foreground">Nincsenek almappák</li>
+          : children.map((folder) => <li key={folder.id}><button onClick={() => setLocation(folder.id)} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-[#ff5c3512]"><FolderGlyph className="h-5 w-[25px]" /><span className="min-w-0 flex-1 truncate">{folder.name}</span><ChevronRight className="size-4 text-muted-foreground" /></button></li>)}
+      </ul>
+    </>}
+    {across && target?.kind !== 'drive' && !locked && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">Védett mappába kerülnek: a megosztó és fájlkérő linkjeik megszűnnek, és csak a mappa jelszavával lesznek elérhetők.</p>}
+    <div className="mt-5 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close>{alreadyHere && <span className="mr-auto self-center text-sm text-muted-foreground">Már ebben a mappában van.</span>}<button disabled={busy || alreadyHere || locked || loading} onClick={async () => { setBusy(true); try { await onMove(location, across ? place : undefined); onOpenChange(false) } catch { /* shown by caller */ } finally { setBusy(false) } }} className={primaryButton}>{busy && !locked && <Loader2 className="size-4 animate-spin" />}Áthelyezés ide</button></div>
   </Modal>
 }
 

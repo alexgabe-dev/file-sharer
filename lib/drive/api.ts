@@ -26,7 +26,8 @@ export const createFolderTree = (token: string, parentId: string | null, paths: 
 export const createFolder = (token: string, name: string, parentId: string | null) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders`, { body: { name, parentId } })
 export const updateFolder = (token: string, id: string, patch: { name?: string; parentId?: string | null; starred?: boolean }) => apiJson<{ folder: ApiFolder }>(`${space(token)}/folders/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
 export const updateFile = (token: string, id: string, patch: { name?: string; folderId?: string | null; starred?: boolean }) => apiJson<{ file: ApiFile }>(`${space(token)}/files/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
-export const moveItems = (token: string, ids: string[], folderIds: string[], targetFolderId: string | null) => apiJson<{ moved: number }>(`${space(token)}/move`, { body: { ids, folderIds, targetFolderId } })
+/** Move into a folder of this space, or — with `targetSpace` — of another one (drive ⇄ protected folders). */
+export const moveItems = (token: string, ids: string[], folderIds: string[], targetFolderId: string | null, targetSpace?: string) => apiJson<{ moved: number; revokedLinks?: number }>(`${space(token)}/move`, { body: { ids, folderIds, targetFolderId, ...(targetSpace ? { targetSpace } : {}) } })
 export const trashItems = (token: string, ids: string[], folderIds: string[]) => apiJson<{ files: ApiFile[] }>(`${space(token)}/trash`, { body: { ids, folderIds } })
 export const restoreItems = (token: string, ids: string[], folderIds: string[]) => apiJson<{ files: ApiFile[] }>(`${space(token)}/restore`, { body: { ids, folderIds } })
 export const purgeItems = (token: string, ids: string[], folderIds: string[]) => apiDelete<{ deleted: number }>(`${space(token)}/trash`, { ids, folderIds })

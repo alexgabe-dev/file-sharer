@@ -12,7 +12,7 @@ import { errorMessage } from '@/lib/drive/errors'
 import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive/format'
 import { collectDropped, collectFromInput, type TreeFile } from '@/lib/drive/upload-tree'
 import { FileViewer } from '@/components/shared-files/viewer'
-import { ContextMenu, Sidebar, Toast, UploadPanel, type MenuEntry, type Section, type ToastState } from './chrome'
+import { ContextMenu, ITEMS_MIME, Sidebar, Toast, UploadPanel, type MenuEntry, type Section, type ToastState } from './chrome'
 import { ConfirmDialog, copyText, MoveDialog, NameDialog, RequestDialog, ShareDialog, ShortcutsDialog, VaultDialog, type ShortcutGroup, type ShareTarget } from './dialogs'
 import { keyLabels, useIsMac } from '@/lib/drive/keys'
 import { FileCard, fileKey, FolderCard, folderKey, ListRow } from './items'
@@ -27,7 +27,6 @@ type Item = { kind: 'folder'; folder: Folder } | { kind: 'file'; file: SharedFil
 
 const VIEWER_THEME = { '--primary': '#0c0e11', '--primary-foreground': '#f1f1ec' } as CSSProperties
 const VIEWER_LABELS = { back: 'Vissza', copyLink: 'Megosztás', download: 'Letöltés', downloadFile: 'Fájl letöltése', close: 'Bezárás', previous: 'Előző', next: 'Következő', unavailable: 'Nincs előnézet' }
-const ITEMS_MIME = 'application/x-vizitor-items'
 /** Top-level folders uploaded together before the next ones start. */
 const FOLDER_BATCH = 10
 
@@ -47,7 +46,9 @@ function readPref<T extends string>(key: string, fallback: T, allowed: readonly 
   return value && allowed.includes(value) ? value : fallback
 }
 
-export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLock, onLogout, onSpacesChanged }: { space: SpaceSummary; spaces: SpaceSummary[]; isOwner: boolean; onSpace: (token: string, nav?: Nav) => void; onLock: (token: string) => void; onLogout: () => void; onSpacesChanged?: (goTo?: string | null) => Promise<void> }) {
+export type Clipboard = { token: string; keys: string[] } | null
+
+export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLock, onLogout, onSpacesChanged, clipboard: sharedClipboard, onClipboard }: { space: SpaceSummary; spaces: SpaceSummary[]; isOwner: boolean; onSpace: (token: string, nav?: Nav) => void; onLock: (token: string) => void; onLogout: () => void; onSpacesChanged?: (goTo?: string | null) => Promise<void>; clipboard?: Clipboard; onClipboard?: (value: Clipboard) => void }) {
   const token = summary.token
   const space = useFileSpace(token, { drive: true })
   const { reload } = space
@@ -77,9 +78,15 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const [drawer, setDrawer] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [dropKey, setDropKey] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<null | { type: 'newFolder' } | { type: 'rename'; item: Item } | { type: 'move'; keys: string[] } | { type: 'share'; target: ShareTarget } | { type: 'purge'; keys: string[] } | { type: 'empty' } | { type: 'shortcuts' } | { type: 'request'; folder: { id: string | null; name: string } } | { type: 'vault'; vault: SpaceSummary | null }>(null)
+  const [dialog, setDialog] = useState<null | { type: 'newFolder' } | { type: 'rename'; item: Item } | { type: 'move'; keys: string[]; place?: string } | { type: 'share'; target: ShareTarget } | { type: 'purge'; keys: string[] } | { type: 'empty' } | { type: 'shortcuts' } | { type: 'request'; folder: { id: string | null; name: string } } | { type: 'vault'; vault: SpaceSummary | null }>(null)
   // Cut (⌘X) items waiting to be pasted (⌘V) into another folder.
-  const [cut, setCut] = useState<string[]>([])
+  // Cut items survive switching between the drive and protected folders: the clipboard lives in DriveRoot.
+  const [ownClipboard, setOwnClipboard] = useState<Clipboard>(null)
+  const clipboard = onClipboard ? sharedClipboard ?? null : ownClipboard
+  const setClipboard = onClipboard ?? setOwnClipboard
+  const cut = useMemo(() => clipboard && clipboard.token === token ? clipboard.keys : [], [clipboard, token])
+  const pending = clipboard?.keys.length ?? 0
+  const setCut = useCallback((keys: string[]) => setClipboard(keys.length > 0 ? { token, keys } : null), [setClipboard, token])
   const mac = useIsMac()
   const K = keyLabels(mac)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -234,6 +241,27 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const run = useCallback(async (work: () => Promise<unknown>, done?: string) => {
     try { await work(); if (done) notify(done) } catch (error) { fail(error) } finally { void sync() }
   }, [notify, fail, sync])
+
+  /** Move keys from `from` (default: this space) into a folder of `to` (default: this space). */
+  const moveKeys = useCallback(async (keys: string[], targetFolderId: string | null, to: string = token, from: string = token) => {
+    const { ids, folderIds } = splitKeys(keys.filter((key) => from !== to || key !== (targetFolderId ? folderKey(targetFolderId) : '')))
+    if (ids.length + folderIds.length === 0) return
+    try {
+      const result = await moveItems(from, ids, folderIds, targetFolderId, to !== from ? to : undefined)
+      const count = ids.length + folderIds.length
+      const place = to !== token ? spaces.find((item) => item.token === to) : undefined
+      const where = place ? ` ide: ${place.kind === 'drive' ? 'Saját meghajtó' : place.name}` : ''
+      const links = result.revokedLinks ? ` · ${result.revokedLinks} link megszűnt` : ''
+      notify(`${count} elem áthelyezve${where}${links}`)
+    } catch (error) { fail(error); throw error } finally { void sync() }
+  }, [token, spaces, notify, fail, sync])
+  const moveTo = useCallback((keys: string[], targetFolderId: string | null, to?: string) => { void moveKeys(keys, targetFolderId, to).catch(() => {}) }, [moveKeys])
+  const paste = useCallback(() => {
+    if (!clipboard) return
+    const { token: from, keys } = clipboard
+    setClipboard(null)
+    void moveKeys(keys, nav.folderId, token, from).catch(() => {})
+  }, [clipboard, setClipboard, moveKeys, nav.folderId, token])
 
   const openItem = useCallback((item: Item) => {
     if (item.kind === 'folder') { if (!inTrash) setNav({ section: 'drive', folderId: item.folder.id }); return }
@@ -422,9 +450,9 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     'separator',
     { label: 'Fájlok feltöltése', icon: Upload, onSelect: () => fileInput.current?.click(), shortcut: 'U' },
     { label: 'Mappa feltöltése', icon: FolderUp, onSelect: () => folderInput.current?.click() },
-    ...(cut.length > 0 ? ['separator' as const, { label: `Beillesztés ide (${cut.length})`, icon: FolderInput, shortcut: `${K.mod}V`, onSelect: () => { const target = nav.folderId; const { ids, folderIds } = splitKeys(cut.filter((key) => key !== (target ? folderKey(target) : ''))); setCut([]); if (ids.length + folderIds.length > 0) void run(() => moveItems(token, ids, folderIds, target), `${ids.length + folderIds.length} elem áthelyezve`) } }] : []),
+    ...(pending > 0 && isOwner ? ['separator' as const, { label: `Beillesztés ide (${pending})`, icon: FolderInput, shortcut: `${K.mod}V`, onSelect: paste }] : []),
     ...(isOwner ? ['separator' as const, { label: 'Fájlkérő link ide…', icon: Inbox, onSelect: () => setDialog({ type: 'request', folder: { id: nav.folderId, name: currentFolder?.name ?? rootName } }) }] : []),
-  ], [cut, K.mod, nav.folderId, run, token, isOwner, currentFolder, rootName])
+  ], [pending, paste, K.mod, nav.folderId, run, token, isOwner, currentFolder, rootName])
 
   // ---- Delegated pointer/keyboard handling: no per-item closures --------------
   const keyFromEvent = (event: { target: EventTarget }) => (event.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key ?? null
@@ -565,12 +593,9 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
         return
       }
       if (mod && lower === 'x' && keys.length > 0 && !inTrash && isOwner) { event.preventDefault(); setCut(keys); notify(`${keys.length} elem kivágva · ${K.mod}V a beillesztéshez`); return }
-      if (mod && lower === 'v' && cut.length > 0 && nav.section === 'drive' && !searching) {
+      if (mod && lower === 'v' && pending > 0 && isOwner && nav.section === 'drive' && !searching) {
         event.preventDefault()
-        const target = nav.folderId
-        const { ids, folderIds } = splitKeys(cut.filter((key) => key !== (target ? folderKey(target) : '')))
-        setCut([])
-        if (ids.length + folderIds.length > 0) void run(() => moveItems(token, ids, folderIds, target), `${ids.length + folderIds.length} elem áthelyezve`)
+        paste()
         return
       }
       if (!mod && !event.altKey && lower === 'i' && !event.shiftKey) { setDetails((value) => !value); return }
@@ -609,7 +634,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [dialog, viewerId, menu, orderedKeys, selected, inTrash, trashKeys, resolve, openItem, toggleStar, view, focusKey, nav, folderById, setNav, cut, isOwner, notify, K.mod, searching, run, token, setDetails])
+  }, [dialog, viewerId, menu, orderedKeys, selected, inTrash, trashKeys, resolve, openItem, toggleStar, view, focusKey, nav, folderById, setNav, cut, isOwner, notify, K.mod, searching, run, token, setDetails, pending, paste])
 
   // "Ugrás a helyére": select and show the item once the target folder has rendered.
   useEffect(() => {
@@ -755,7 +780,8 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     onSpace={(next) => { if (next !== token) onSpace(next, { section: 'drive', folderId: null }); else setNav({ section: 'drive', folderId: null }) }}
     onLock={onLock} onLogout={onLogout} newButton={newButton}
     onNewVault={isOwner && onSpacesChanged ? () => setDialog({ type: 'vault', vault: null }) : undefined}
-    onVaultSettings={isOwner && onSpacesChanged ? (vault) => setDialog({ type: 'vault', vault }) : undefined} />
+    onVaultSettings={isOwner && onSpacesChanged ? (vault) => setDialog({ type: 'vault', vault }) : undefined}
+    onDropItems={isOwner && !inTrash ? (to, keys) => { setSelected(new Set()); if (spaces.find((item) => item.token === to)?.locked) setDialog({ type: 'move', keys, place: to }); else moveTo(keys, null, to) } : undefined} />
 
   const sortIcon = (key: SortKey) => sortKey === key ? (sortDesc ? <ArrowDown className="size-3" /> : <ArrowUp className="size-3" />) : null
 
@@ -965,7 +991,8 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       movingFolderIds={dialog?.type === 'move' ? splitKeys(dialog.keys).folderIds : []}
       sourceFolderIds={dialog?.type === 'move' ? dialog.keys.map((key) => { const item = resolve(key); return item?.kind === 'folder' ? item.folder.parentId ?? null : item && item.file.folderId !== 'all' ? item.file.folderId : null }) : []}
       startFolderId={nav.section === 'drive' ? nav.folderId : null} count={dialog?.type === 'move' ? dialog.keys.length : 0}
-      onMove={async (target) => { if (dialog?.type !== 'move') return; const { ids, folderIds } = splitKeys(dialog.keys); const count = dialog.keys.length; setSelected(new Set()); await run(() => moveItems(token, ids, folderIds, target), `${count} elem áthelyezve`) }} />
+      places={isOwner ? spaces : []} currentToken={token} startToken={dialog?.type === 'move' ? dialog.place : undefined} onUnlocked={() => { void onSpacesChanged?.() }}
+      onMove={async (target, to) => { if (dialog?.type !== 'move') return; const keys = dialog.keys; setSelected(new Set()); await moveKeys(keys, target, to) }} />
     <RequestDialog open={dialog?.type === 'request'} onOpenChange={(open) => { if (!open) setDialog(null) }} spaceToken={token} folder={dialog?.type === 'request' ? dialog.folder : null} notify={notify} onChange={refreshRequests} />
     <VaultDialog open={dialog?.type === 'vault'} onOpenChange={(open) => { if (!open) setDialog(null) }} vault={dialog?.type === 'vault' ? dialog.vault : null}
       onCreated={(created) => { notify(`„${created.name}” létrehozva`); void onSpacesChanged?.(created.token) }}

@@ -274,3 +274,43 @@ test('cookie domain follows the request host', () => {
   assert.equal(cookieDomainFor('', 'localhost:3001'), undefined)
 })
 
+
+test('moving between the drive and a protected folder carries the subtree and revokes links', async (t) => {
+  const { app } = setup()
+  t.after(() => app.close())
+  const owner = await loginAs(app, 'owner-pass')
+  const member = await loginAs(app, 'barnus-pass')
+  const album = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/folders`, { name: 'Album' })).json().folder
+  const inner = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/folders`, { name: 'Belső', parentId: album.id })).json().folder
+  const deep = await upload(app, owner.headers, DRIVE, { filename: 'deep.jpg', mimetype: 'image/jpeg', data: JPEG }, inner.id)
+  const loose = await upload(app, owner.headers, DRIVE, { filename: 'loose.jpg', mimetype: 'image/jpeg', data: JPEG })
+  const share = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id })).json().share
+  const fileShare = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { fileId: loose.id })).json().share
+  const anon = (url: string) => app.inject({ method: 'GET', url, headers: { origin: ORIGIN } })
+  assert.equal((await anon(`/api/v1/public/shares/${share.token}`)).statusCode, 200)
+
+  const body = { folderIds: [album.id], ids: [loose.id], targetSpace: VAULT, targetFolderId: null }
+  assert.equal((await owner.call('POST', `/api/v1/spaces/${DRIVE}/move`, body)).statusCode, 423, 'locked target')
+  assert.equal((await member.call('POST', `/api/v1/spaces/${VAULT}/move`, { ids: [], folderIds: [], targetSpace: DRIVE })).statusCode, 400)
+  await owner.call('POST', `/api/v1/spaces/${VAULT}/unlock`, { password: 'barnus-pass' })
+  const moved = await owner.call('POST', `/api/v1/spaces/${DRIVE}/move`, body)
+  assert.equal(moved.statusCode, 200, moved.body)
+  assert.equal(moved.json().moved, 2)
+  assert.equal(moved.json().revokedLinks, 2)
+
+  // Gone from the drive, whole tree present in the vault, the deep file still readable there.
+  assert.equal((await owner.call('GET', `/api/v1/spaces/${DRIVE}/files/${deep.id}`)).statusCode, 404)
+  const vaultFolders = (await owner.call('GET', `/api/v1/spaces/${VAULT}/folders`)).json().map((folder: { name: string }) => folder.name).sort()
+  assert.deepEqual(vaultFolders, ['Album', 'Belső'])
+  assert.equal((await owner.call('GET', `/api/v1/spaces/${VAULT}/files/${deep.id}/content`)).statusCode, 200)
+  assert.equal((await anon(`/api/v1/public/shares/${share.token}`)).statusCode, 404)
+  assert.equal((await anon(`/api/v1/public/shares/${fileShare.token}`)).statusCode, 404)
+
+  // The shared password may not move things out of its space to the owner's drive.
+  const back = { folderIds: [album.id], ids: [], targetSpace: DRIVE }
+  assert.equal((await member.call('POST', `/api/v1/spaces/${VAULT}/move`, back)).statusCode, 403)
+  const returned = await owner.call('POST', `/api/v1/spaces/${VAULT}/move`, { ...back, targetFolderId: null })
+  assert.equal(returned.statusCode, 200, returned.body)
+  assert.equal(returned.json().revokedLinks, 0)
+  assert.equal((await owner.call('GET', `/api/v1/spaces/${DRIVE}/files/${deep.id}`)).statusCode, 200)
+})
