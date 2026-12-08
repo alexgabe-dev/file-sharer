@@ -68,12 +68,11 @@ export function FileViewer({ file, onClose, onShare, onDownload, onPrevious, onN
   // Keyboard navigation (ignores editable targets and key auto-repeat).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat) return
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
-      if (event.key === 'Escape') onClose()
-      else if (event.key === 'ArrowLeft' && hasPrevious) onPrevious?.()
-      else if (event.key === 'ArrowRight' && hasNext) onNext?.()
+      if (event.key === 'Escape' || (event.key === ' ' && !event.repeat && !target?.closest('video, a, button:not([data-autoclose])'))) { event.preventDefault(); onClose() }
+      else if ((event.key === 'ArrowLeft' || event.key === 'ArrowUp') && hasPrevious) { event.preventDefault(); onPrevious?.() }
+      else if ((event.key === 'ArrowRight' || event.key === 'ArrowDown') && hasNext) { event.preventDefault(); onNext?.() }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -136,7 +135,7 @@ export function FileViewer({ file, onClose, onShare, onDownload, onPrevious, onN
 
   const transition = dragging ? 'none' : settling ? `transform ${SETTLE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)` : 'none'
 
-  return <div role="dialog" aria-modal="true" aria-label={file.name} className="fixed inset-0 z-50 flex h-dvh flex-col bg-primary/[0.985] text-primary-foreground">
+  return <div role="dialog" aria-modal="true" aria-label={file.name} className="vz-quicklook fixed inset-0 z-50 flex h-dvh flex-col bg-primary/[0.985] text-primary-foreground">
     <div className="flex min-h-16 shrink-0 items-center justify-between border-b border-primary-foreground/10 px-4 pt-[env(safe-area-inset-top)] sm:px-8">
       <button autoFocus onClick={onClose} className="inline-flex min-h-10 items-center gap-2 text-sm text-primary-foreground/80"><ArrowLeft className="size-4" /> <span className="hidden sm:inline">{labels.back}</span></button>
       <div className="flex min-w-0 items-center gap-2"><span className="truncate text-sm font-medium">{file.name}</span>{position && <span className="shrink-0 text-xs tabular-nums text-primary-foreground/50">{position.index + 1} / {position.total}</span>}</div>

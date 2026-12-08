@@ -1,7 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Link2, List, Menu, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react'
+import { flushSync } from 'react-dom'
+import { ArrowDown, ArrowUp, Copy, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Keyboard, Link2, List, Menu, Scissors, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react'
 import { useFileSpace } from '@/lib/files/use-file-space'
 import type { Folder, SharedFile } from '@/lib/files/types'
 import { downloadFile } from '@/lib/files/share'
@@ -11,9 +12,11 @@ import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive
 import { collectDropped, collectFromInput, type TreeFile } from '@/lib/drive/upload-tree'
 import { FileViewer } from '@/components/shared-files/viewer'
 import { ContextMenu, Sidebar, Toast, UploadPanel, type MenuEntry, type Section, type ToastState } from './chrome'
-import { ConfirmDialog, MoveDialog, NameDialog, ShareDialog, type ShareTarget } from './dialogs'
+import { ConfirmDialog, MoveDialog, NameDialog, ShareDialog, ShortcutsDialog, type ShortcutGroup, type ShareTarget } from './dialogs'
+import { keyLabels, useIsMac } from '@/lib/drive/keys'
 import { FileCard, fileKey, FolderCard, folderKey, ListRow } from './items'
 import { FileGlyph, FolderGlyph } from './file-icon'
+import { Peek } from './peek'
 
 type SortKey = 'name' | 'modified' | 'size'
 type Nav = { section: Section; folderId: string | null }
@@ -58,7 +61,11 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
   const [drawer, setDrawer] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [dropKey, setDropKey] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<null | { type: 'newFolder' } | { type: 'rename'; item: Item } | { type: 'move'; keys: string[] } | { type: 'share'; target: ShareTarget } | { type: 'purge'; keys: string[] } | { type: 'empty' }>(null)
+  const [dialog, setDialog] = useState<null | { type: 'newFolder' } | { type: 'rename'; item: Item } | { type: 'move'; keys: string[] } | { type: 'share'; target: ShareTarget } | { type: 'purge'; keys: string[] } | { type: 'empty' } | { type: 'shortcuts' }>(null)
+  // Cut (⌘X) items waiting to be pasted (⌘V) into another folder.
+  const [cut, setCut] = useState<string[]>([])
+  const mac = useIsMac()
+  const K = keyLabels(mac)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
   const reselectInput = useRef<HTMLInputElement>(null)
@@ -78,12 +85,14 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
 
   // ---- Navigation, mirrored in the URL so Back/Forward and reloads work ----
   const setNav = useCallback((next: Nav, reveal?: string) => {
-    setNavState(next)
-    setSelected(new Set())
-    setQuery('')
-    setDrawer(false)
-    revealRef.current = reveal ?? null
-    window.scrollTo({ top: 0 })
+    withTransition(() => {
+      setNavState(next)
+      setSelected(new Set())
+      setQuery('')
+      setDrawer(false)
+      revealRef.current = reveal ?? null
+      window.scrollTo({ top: 0 })
+    })
     const params = new URLSearchParams(window.location.search)
     params.set('s', token)
     if (next.section === 'drive') params.delete('v'); else params.set('v', next.section)
@@ -92,7 +101,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     if (url !== `${window.location.pathname}${window.location.search}`) window.history.pushState(null, '', url)
   }, [token])
   useEffect(() => {
-    const onPop = () => { setNavState(readNav()); setSelected(new Set()); window.scrollTo({ top: 0 }) }
+    const onPop = () => withTransition(() => { setNavState(readNav()); setSelected(new Set()); window.scrollTo({ top: 0 }) })
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
@@ -224,7 +233,6 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     void run(() => Promise.all(items.map((item) => (item.kind === 'folder' ? updateFolder(token, item.folder.id, { starred: star }) : updateFile(token, item.file.id, { starred: star })))), star ? 'Csillagozva' : 'Csillag eltávolítva')
   }, [resolve, run, token])
 
-  const splitKeys = (keys: string[]) => ({ ids: keys.filter((key) => key.startsWith('f:')).map((key) => key.slice(2)), folderIds: keys.filter((key) => key.startsWith('d:')).map((key) => key.slice(2)) })
 
   const trashKeys = useCallback((keys: string[]) => {
     if (keys.length === 0) return
@@ -285,27 +293,29 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     ]
     const allStarred = items.every((item) => (item.kind === 'folder' ? item.folder.starred : item.file.starred))
     const entries: MenuEntry[] = []
-    if (single) entries.push({ label: 'Megnyitás', icon: Eye, onSelect: () => openItem(single), shortcut: '↵' })
+    if (single) entries.push({ label: 'Megnyitás', icon: Eye, onSelect: () => openItem(single), shortcut: single.kind === 'file' ? '␣' : `${K.mod}↓` })
     entries.push({ label: items.length > 1 || single?.kind === 'folder' ? 'Letöltés ZIP-ben' : 'Letöltés', icon: Download, onSelect: () => download(keys) })
     if (single && isOwner) entries.push({ label: 'Megosztás linkkel', icon: Link2, onSelect: () => startShare(single) })
     entries.push('separator')
     if (single) entries.push({ label: 'Átnevezés', icon: Pencil, onSelect: () => setDialog({ type: 'rename', item: single }), shortcut: 'F2' })
     entries.push({ label: 'Áthelyezés…', icon: FolderInput, onSelect: () => setDialog({ type: 'move', keys }) })
     entries.push({ label: allStarred ? 'Csillag eltávolítása' : 'Csillagozás', icon: allStarred ? StarOff : Star, onSelect: () => toggleStar(keys), shortcut: 'S' })
+    if (!inTrash && isOwner && !searching) entries.push({ label: 'Kivágás', icon: Scissors, onSelect: () => { setCut(keys); notify(`${keys.length} elem kivágva · ${K.mod}V a beillesztéshez`) }, shortcut: `${K.mod}X` })
     if (searching || nav.section !== 'drive') {
       const first = single
       if (first) entries.push({ label: 'Ugrás a helyére', icon: FolderInput, onSelect: () => setNav({ section: 'drive', folderId: first.kind === 'folder' ? first.folder.parentId ?? null : (first.file.folderId === 'all' ? null : first.file.folderId) }, keys[0]) })
     }
-    entries.push('separator', { label: 'Kukába helyezés', icon: Trash2, danger: true, onSelect: () => trashKeys(keys), shortcut: 'Del' })
+    entries.push('separator', { label: 'Kukába helyezés', icon: Trash2, danger: true, onSelect: () => trashKeys(keys), shortcut: mac ? '⌘⌫' : 'Del' })
     return entries
-  }, [resolve, inTrash, restoreKeys, openItem, download, isOwner, startShare, toggleStar, searching, nav.section, setNav, trashKeys])
+  }, [resolve, inTrash, restoreKeys, openItem, download, isOwner, startShare, toggleStar, searching, nav.section, setNav, trashKeys, K.mod, mac, notify])
 
   const createEntries = useMemo<MenuEntry[]>(() => [
-    { label: 'Új mappa', icon: FolderPlus, onSelect: () => setDialog({ type: 'newFolder' }), shortcut: '⇧N' },
+    { label: 'Új mappa', icon: FolderPlus, onSelect: () => setDialog({ type: 'newFolder' }), shortcut: `${K.shift}N` },
     'separator',
     { label: 'Fájlok feltöltése', icon: Upload, onSelect: () => fileInput.current?.click(), shortcut: 'U' },
     { label: 'Mappa feltöltése', icon: FolderUp, onSelect: () => folderInput.current?.click() },
-  ], [])
+    ...(cut.length > 0 ? ['separator' as const, { label: `Beillesztés ide (${cut.length})`, icon: FolderInput, shortcut: `${K.mod}V`, onSelect: () => { const target = nav.folderId; const { ids, folderIds } = splitKeys(cut.filter((key) => key !== (target ? folderKey(target) : ''))); setCut([]); if (ids.length + folderIds.length > 0) void run(() => moveItems(token, ids, folderIds, target), `${ids.length + folderIds.length} elem áthelyezve`) } }] : []),
+  ], [cut, K.mod, nav.folderId, run, token])
 
   // ---- Delegated pointer/keyboard handling: no per-item closures --------------
   const keyFromEvent = (event: { target: EventTarget }) => (event.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key ?? null
@@ -415,8 +425,41 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
       if (dialog || viewerId || menu || target.closest('input, textarea, select, [role=dialog], [role=menu]')) return
+      // Space/Enter on a focused control belong to that control.
+      if ((event.key === ' ' || event.key === 'Enter') && target.closest('button, a, summary') && !target.closest('[data-key]')) return
       const mod = event.metaKey || event.ctrlKey
       const keys = [...selected]
+      const lower = event.key.toLowerCase()
+      const goUp = () => {
+        if (nav.section !== 'drive' || !nav.folderId) return
+        const parent = folderById.get(nav.folderId)?.parentId ?? null
+        setNav({ section: 'drive', folderId: parent }, folderKey(nav.folderId))
+      }
+      // Finder-style navigation: ⌘↑ parent, ⌘↓ / ⌘O open.
+      if ((mod || event.altKey) && event.key === 'ArrowUp') { event.preventDefault(); goUp(); return }
+      if ((mod && (event.key === 'ArrowDown' || lower === 'o')) && keys.length === 1) { event.preventDefault(); const item = resolve(keys[0]); if (item) openItem(item); return }
+      if (mod && event.key === 'Backspace' && keys.length === 0) return
+      if (event.key === '?' ) { event.preventDefault(); setDialog({ type: 'shortcuts' }); return }
+      // Quick Look: Space previews the selected file.
+      if (event.key === ' ' && !mod) {
+        event.preventDefault()
+        const item = keys.length > 0 ? resolve(anchorRef.current && selected.has(anchorRef.current) ? anchorRef.current : keys[0]) : null
+        if (item?.kind === 'file' && !inTrash) setViewerId(item.file.id)
+        return
+      }
+      if (mod && lower === 'x' && keys.length > 0 && !inTrash && isOwner) { event.preventDefault(); setCut(keys); notify(`${keys.length} elem kivágva · ${K.mod}V a beillesztéshez`); return }
+      if (mod && lower === 'v' && cut.length > 0 && nav.section === 'drive' && !searching) {
+        event.preventDefault()
+        const target = nav.folderId
+        const { ids, folderIds } = splitKeys(cut.filter((key) => key !== (target ? folderKey(target) : '')))
+        setCut([])
+        if (ids.length + folderIds.length > 0) void run(() => moveItems(token, ids, folderIds, target), `${ids.length + folderIds.length} elem áthelyezve`)
+        return
+      }
+      if (mod && (lower === 'k' || lower === 'f')) { event.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); return }
+      if (mod && (event.key === '1' || event.key === '2')) { event.preventDefault(); const value = event.key === '1' ? 'list' : 'grid'; withTransition(() => setView(value)); window.localStorage.setItem('vz-view', value); return }
+      if (mod && event.shiftKey && lower === 'a') { event.preventDefault(); setSelected(new Set()); return }
+      if (event.key === 'Backspace' && keys.length === 0) { event.preventDefault(); goUp(); return }
       const arrows: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
       if (event.key in arrows && orderedKeys.length > 0 && !(view === 'list' && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))) {
         event.preventDefault()
@@ -445,19 +488,19 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
         return
       }
       if (mod && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelected(new Set(orderedKeys)) }
-      else if (event.key === 'Escape') setSelected(new Set())
+      else if (event.key === 'Escape') { setSelected(new Set()); setCut([]) }
       else if ((event.key === 'Delete' || event.key === 'Backspace') && keys.length > 0) { event.preventDefault(); if (inTrash) setDialog({ type: 'purge', keys }); else trashKeys(keys) }
       // preventDefault: otherwise the same keypress "clicks" the viewer's freshly focused close button.
       else if (event.key === 'Enter' && keys.length === 1) { event.preventDefault(); const item = resolve(keys[0]); if (item) openItem(item) }
       else if (event.key === 'F2' && keys.length === 1 && !inTrash) { event.preventDefault(); const item = resolve(keys[0]); if (item) setDialog({ type: 'rename', item }) }
-      else if (event.key === '/' || (mod && event.key.toLowerCase() === 'f')) { event.preventDefault(); searchRef.current?.focus() }
+      else if (event.key === '/') { event.preventDefault(); searchRef.current?.focus() }
       else if (!mod && event.key.toLowerCase() === 's' && keys.length > 0 && !inTrash) toggleStar(keys)
       else if (!mod && event.shiftKey && event.key.toLowerCase() === 'n' && !inTrash) setDialog({ type: 'newFolder' })
       else if (!mod && event.key.toLowerCase() === 'u' && !inTrash) fileInput.current?.click()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [dialog, viewerId, menu, orderedKeys, selected, inTrash, trashKeys, resolve, openItem, toggleStar, view, focusKey])
+  }, [dialog, viewerId, menu, orderedKeys, selected, inTrash, trashKeys, resolve, openItem, toggleStar, view, focusKey, nav, folderById, setNav, cut, isOwner, notify, K.mod, searching, run, token])
 
   // "Ugrás a helyére": select and show the item once the target folder has rendered.
   useEffect(() => {
@@ -468,6 +511,42 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
     anchorRef.current = key
     window.requestAnimationFrame(() => focusKey(key))
   }, [orderedKeys, focusKey])
+
+  // ---- Alt peek: hold Alt over an image (or with one selected) for a large preview ----
+  const hoverRef = useRef<string | null>(null)
+  const altRef = useRef(false)
+  const [peek, setPeek] = useState<{ file: SharedFile; anchor: DOMRect; x?: number } | null>(null)
+  const pointerX = useRef<number | undefined>(undefined)
+  const showPeek = useCallback((key: string | null) => {
+    const item = key ? resolve(key) : null
+    const element = key ? document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null
+    if (!item || item.kind !== 'file' || !element || !(item.file.kind === 'image' || item.file.kind === 'video') || !(item.file.thumbnailUrl || item.file.src)) { setPeek(null); return }
+    setPeek((current) => current?.file.id === item.file.id ? current : { file: item.file, anchor: element.getBoundingClientRect(), x: pointerX.current })
+  }, [resolve])
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (event.key !== 'Alt' || event.repeat || dialog || viewerId) return
+      event.preventDefault() // keeps Windows/Firefox from focusing the browser menu bar
+      altRef.current = true
+      showPeek(hoverRef.current ?? (selected.size === 1 ? [...selected][0] : null))
+    }
+    const up = (event: KeyboardEvent) => { if (event.key === 'Alt') { event.preventDefault(); altRef.current = false; setPeek(null) } }
+    const reset = () => { altRef.current = false; setPeek(null) }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', reset)
+    window.addEventListener('scroll', reset, { passive: true })
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', reset); window.removeEventListener('scroll', reset) }
+  }, [showPeek, selected, dialog, viewerId])
+  const onContentPointerOver = (event: React.PointerEvent) => {
+    if (event.pointerType !== 'mouse') return
+    pointerX.current = event.clientX
+    const key = keyFromEvent(event)
+    if (key === hoverRef.current) return
+    hoverRef.current = key
+    if (altRef.current || event.altKey) { altRef.current = true; showPeek(key) }
+  }
+  const onContentPointerLeave = () => { hoverRef.current = null; setPeek(null) }
 
   // ---- Marquee (rubber-band) selection: drag on the empty area -----------------
   const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
@@ -558,9 +637,13 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
           <button onClick={() => setDrawer(true)} aria-label="Menü" className="flex size-10 items-center justify-center rounded-[4px] text-[#a8aeb2] hover:bg-[#ffffff0a] lg:hidden"><Menu className="size-5" /></button>
           <label className="flex h-10 min-w-0 flex-1 items-center gap-3 rounded-[6px] border border-[#ffffff14] bg-[#111419] px-3.5 transition focus-within:border-[#ff5c3580] lg:max-w-xl">
             <Search className="size-4 shrink-0 text-[#7d878e]" />
-            <input ref={searchRef} value={query} onChange={(event) => { setQuery(event.target.value); setSelected(new Set()) }} placeholder={inTrash ? 'Keresés a kukában' : 'Keresés a tárhelyen'} aria-label="Keresés" className="min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:outline-none placeholder:text-[#6b747b]" />
-            {query ? <button onClick={() => setQuery('')} aria-label="Keresés törlése" className="text-[#7d878e] hover:text-[#f1f1ec]"><X className="size-4" /></button> : <kbd className="hidden rounded-[3px] border border-[#ffffff1a] px-1.5 font-mono text-[0.625rem] text-[#7d878e] sm:block">/</kbd>}
+            <input ref={searchRef} value={query} onChange={(event) => { setQuery(event.target.value); setSelected(new Set()) }} onKeyDown={(event) => {
+              if (event.key === 'Escape') { event.preventDefault(); setQuery(''); event.currentTarget.blur() }
+              else if ((event.key === 'ArrowDown' || event.key === 'Enter') && orderedKeys[0]) { event.preventDefault(); event.currentTarget.blur(); setSelected(new Set([orderedKeys[0]])); anchorRef.current = orderedKeys[0]; focusKey(orderedKeys[0]) }
+            }} placeholder={inTrash ? 'Keresés a kukában' : 'Keresés a tárhelyen'} aria-label="Keresés" className="min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:outline-none placeholder:text-[#6b747b]" />
+            {query ? <button onClick={() => setQuery('')} aria-label="Keresés törlése" className="text-[#7d878e] hover:text-[#f1f1ec]"><X className="size-4" /></button> : <kbd className="hidden rounded-[3px] border border-[#ffffff1a] px-1.5 font-mono text-[0.625rem] text-[#7d878e] sm:block">{K.mod}K</kbd>}
           </label>
+          <button onClick={() => setDialog({ type: 'shortcuts' })} aria-label="Billentyűparancsok" title="Billentyűparancsok (?)" className="ml-auto hidden size-10 items-center justify-center rounded-[6px] text-[#7d878e] transition hover:bg-[#ffffff0a] hover:text-[#f1f1ec] [@media(hover:hover)]:flex"><Keyboard className="size-[18px]" strokeWidth={1.75} /></button>
         </div>
       </header>
 
@@ -609,7 +692,7 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
           </div>
 
           {/* Content */}
-          <div ref={gridRef} role="grid" aria-multiselectable="true" aria-label={sectionTitle} data-surface="true" data-selecting={selected.size > 0 || undefined} tabIndex={selected.size === 0 && totalShown > 0 ? 0 : -1} onFocus={(event) => { if (event.target === event.currentTarget && selected.size === 0 && orderedKeys[0]) { setSelected(new Set([orderedKeys[0]])); anchorRef.current = orderedKeys[0]; focusKey(orderedKeys[0]) } }} className="relative min-h-[50vh] select-none p-1.5 outline-none sm:p-2" onPointerDown={onContentPointerDown} onClick={onContentClick} onDoubleClick={onContentDoubleClick} onContextMenu={onContentContextMenu} onDragStart={onDragStart}>
+          <div ref={gridRef} role="grid" aria-multiselectable="true" aria-label={sectionTitle} data-surface="true" data-selecting={selected.size > 0 || undefined} tabIndex={selected.size === 0 && totalShown > 0 ? 0 : -1} onFocus={(event) => { if (event.target === event.currentTarget && selected.size === 0 && orderedKeys[0]) { setSelected(new Set([orderedKeys[0]])); anchorRef.current = orderedKeys[0]; focusKey(orderedKeys[0]) } }} className="relative min-h-[50vh] select-none p-1.5 outline-none sm:p-2" onPointerDown={onContentPointerDown} onPointerOver={onContentPointerOver} onPointerLeave={onContentPointerLeave} onClick={onContentClick} onDoubleClick={onContentDoubleClick} onContextMenu={onContentContextMenu} onDragStart={onDragStart}>
             {space.remoteLoading ? <Skeleton view={view} /> : totalShown === 0 ? <EmptyState section={nav.section} searching={searching} onUpload={() => fileInput.current?.click()} onNewFolder={() => setDialog({ type: 'newFolder' })} /> : view === 'list' ? <div data-surface="true">
               {shownFolders.map((folder) => <ListRow key={folder.id} item={{ kind: 'folder', folder }} selected={selected.has(folderKey(folder.id))} dropTarget={dropKey === folderKey(folder.id)} draggable={!inTrash && !coarse} location={inTrash ? trashNote(folder.parentId ?? null, folder.deletedAt) : showLocation ? pathOf(folder.parentId ?? null) : undefined} />)}
               {shownFiles.map((file) => <ListRow key={file.id} item={{ kind: 'file', file }} selected={selected.has(fileKey(file.id))} draggable={!inTrash && !coarse} location={inTrash ? trashNote(file.folderId === 'all' ? null : file.folderId, file.deletedAt) : showLocation ? pathOf(file.folderId === 'all' ? null : file.folderId) : undefined} />)}
@@ -656,6 +739,9 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       </>}
     </div>}
     <Toast toast={toast} raised={selection.count > 0} />
+    {peek && <Peek key={peek.file.id} file={peek.file} anchor={peek.anchor} pointerX={peek.x} />}
+    {cut.length > 0 && <style>{`${cut.map((key) => `[data-key="${CSS.escape(key)}"]`).join(',')}{opacity:.45}`}</style>}
+    <ShortcutsDialog open={dialog?.type === 'shortcuts'} onOpenChange={(open) => { if (!open) setDialog(null) }} groups={shortcutGroups(K, mac)} />
     {marquee && <div className="vz-marquee" style={marquee} />}
 
     <NameDialog open={dialog?.type === 'newFolder'} onOpenChange={(open) => { if (!open) setDialog(null) }} title="Új mappa" label="Mappa neve" initial="Névtelen mappa" submitLabel="Létrehozás" onSubmit={async (name) => { try { await createFolder(token, name, uploadTarget); await sync(); notify(`„${name}” létrehozva`) } catch (error) { fail(error); throw error } }} />
@@ -678,6 +764,24 @@ export function DriveWorkspace({ space: summary, spaces, isOwner, onSpace, onLoc
       onPrevious={() => { if (viewerIndex > 0) setViewerId(viewerFiles[viewerIndex - 1].id) }} onNext={() => { if (viewerIndex < viewerFiles.length - 1) setViewerId(viewerFiles[viewerIndex + 1].id) }}
       position={viewerIndex >= 0 ? { index: viewerIndex, total: viewerFiles.length } : undefined} /></div>}
   </div>
+}
+
+function shortcutGroups(K: ReturnType<typeof keyLabels>, mac: boolean): ShortcutGroup[] {
+  return [
+    { title: 'Navigáció', items: [[['↑↓←→'], 'Mozgás'], [[`${K.mod}↓`], 'Megnyitás'], [[`${K.mod}↑`], 'Szülőmappa'], [['Home', 'End'], 'Első / utolsó elem'], [[`${K.mod}K`], 'Keresés'], [[`${K.mod}1`, `${K.mod}2`], 'Lista / rács nézet']] },
+    { title: 'Kijelölés', items: [[[`${K.mod}A`], 'Összes kijelölése'], [[`${K.shift}↑↓`], 'Kijelölés bővítése'], [['Klikk'], 'Hozzáadás / elvétel'], [['Esc'], 'Kijelölés megszüntetése']] },
+    { title: 'Műveletek', items: [[['Space'], 'Gyorsnézet'], [[mac ? '⌥' : 'Alt'], 'Kép előnézet (tartsd)'], [['F2'], 'Átnevezés'], [[`${K.mod}X`, `${K.mod}V`], 'Kivágás és beillesztés'], [['S'], 'Csillagozás'], [[K.del], 'Kukába'], [['U'], 'Feltöltés'], [[`${K.shift}N`], 'Új mappa']] },
+    { title: 'Gyorsnézet', items: [[['←', '→'], 'Előző / következő'], [['Space', 'Esc'], 'Bezárás']] },
+  ]
+}
+
+const splitKeys = (keys: string[]) => ({ ids: keys.filter((key) => key.startsWith('f:')).map((key) => key.slice(2)), folderIds: keys.filter((key) => key.startsWith('d:')).map((key) => key.slice(2)) })
+
+// Cross-fade between folders/views with the View Transitions API where supported (Chrome, Safari 18+).
+function withTransition(update: () => void) {
+  const start = (document as Document & { startViewTransition?: (callback: () => void) => unknown }).startViewTransition
+  if (!start || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { update(); return }
+  start.call(document, () => flushSync(update))
 }
 
 function ToolbarButton({ icon: Icon, label, onClick, danger = false }: { icon: typeof Download; label: string; onClick: () => void; danger?: boolean }) {

@@ -267,3 +267,14 @@ html.vz .confirm-pop, html.vz .drive-menu { background: #161a20; border-color: #
 
 @keyframes vz-selbar-in { from { opacity: 0; scale: .96; } }
 .vz-selbar { animation: vz-selbar-in .18s cubic-bezier(.2,.8,.2,1); }
+
+/* Quick Look style open */
+@keyframes vz-quicklook-in { from { opacity: 0; scale: .985; } }
+.vz-quicklook { animation: vz-quicklook-in .16s cubic-bezier(.2,.8,.2,1); }
+/* Folder / view changes cross-fade (View Transitions API) */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .14s; animation-timing-function: cubic-bezier(.2,.8,.2,1); }
+@media (prefers-reduced-motion: reduce) { .vz-quicklook, .vz-selbar { animation: none; } }
+@keyframes vz-peek-in { from { opacity: 0; scale: .96; } }
+.vz-peek { animation: vz-peek-in .14s cubic-bezier(.2,.8,.2,1); transform-origin: left center; }
+@media (prefers-reduced-motion: reduce) { .vz-peek { animation: none; } }
+html.vz [role='dialog']:focus-visible { outline: none; }
