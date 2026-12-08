@@ -29,6 +29,12 @@ export type ApiErrorCode =
   | 'INVALID_PASSWORD'
   | 'CSRF_MISMATCH'
   | 'INTERNAL_ERROR'
+  | 'SPACE_LOCKED'
+  | 'FORBIDDEN'
+  | 'INVALID_MOVE'
+  | 'SHARE_NOT_FOUND'
+  | 'SHARE_PASSWORD_REQUIRED'
+  | 'DOWNLOAD_DISABLED'
 
 export class ApiError extends Error {
   constructor(

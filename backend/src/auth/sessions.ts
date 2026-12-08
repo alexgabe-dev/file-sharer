@@ -8,6 +8,7 @@ export type SessionRow = {
   expires_at: string
   last_seen_at: string
   revoked_at: string | null
+  scope: 'owner' | 'legacy'
 }
 
 export function hashToken(token: string): string {
@@ -22,13 +23,13 @@ export function newCsrfToken(): string {
   return randomBytes(32).toString('base64url')
 }
 
-export function createSession(db: Database.Database, tokenHash: string, expiresAt: string, now: string) {
-  db.prepare('INSERT INTO access_sessions (id, token_hash, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
-    .run(randomBytes(16).toString('hex'), tokenHash, now, expiresAt, now)
+export function createSession(db: Database.Database, tokenHash: string, expiresAt: string, now: string, scope: 'owner' | 'legacy' = 'legacy') {
+  db.prepare('INSERT INTO access_sessions (id, token_hash, created_at, expires_at, last_seen_at, scope) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(randomBytes(16).toString('hex'), tokenHash, now, expiresAt, now, scope)
 }
 
 export function findSessionByHash(db: Database.Database, tokenHash: string): SessionRow | undefined {
-  return db.prepare('SELECT id, token_hash, created_at, expires_at, last_seen_at, revoked_at FROM access_sessions WHERE token_hash = ?').get(tokenHash) as SessionRow | undefined
+  return db.prepare('SELECT id, token_hash, created_at, expires_at, last_seen_at, revoked_at, scope FROM access_sessions WHERE token_hash = ?').get(tokenHash) as SessionRow | undefined
 }
 
 export function isSessionValid(row: SessionRow, now: string): boolean {

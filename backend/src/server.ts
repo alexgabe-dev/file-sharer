@@ -10,10 +10,8 @@ import { config } from './config'
 import { openDatabase } from './db/database'
 import { migrate } from './db/migrate'
 import { FileStorage } from './storage/file-storage'
-import { canPreviewInline, contentDisposition } from './security/media'
-import { parseRange } from './security/range'
 import { ApiError } from './errors'
-import { detectFileType, MAX_FILENAME_LENGTH } from './security/upload'
+import { MAX_FILENAME_LENGTH, resolveMimeType } from './security/upload'
 import { createRateLimiter } from './rate-limit'
 import { MediaProcessor } from './media/processor'
 import { ProcessingQueue } from './media/queue'
@@ -25,21 +23,25 @@ import { binaryAvailable } from './media/exec'
 import { createPasswordVerifier } from './auth/password'
 import { cleanupSessions, createSession, findSessionByHash, hashToken, isSessionValid, newCsrfToken, newSessionToken, revokeSession, touchSession } from './auth/sessions'
 import { backfillSlugs } from './slug'
-import archiver from 'archiver'
+import { FILE_SELECT, fileResponse, type FileRow, type SpaceRow } from './files/model'
+import { sendStoredFile, sendThumbnail } from './files/stream'
+import { registerDriveRoutes } from './files/drive-routes'
+import { registerShareRoutes } from './shares/routes'
+import { lockSpace, ownerConfigured, spaceAccess, unlockSpace, type AccessSession } from './auth/access'
 
-type SpaceRow = { id: string; public_token: string; name: string; created_at: string; updated_at: string }
-type FileRow = {
-  id: string; public_id: string; space_id: string; folder_id: string | null
-  original_name: string; storage_key: string; mime_type: string; size_bytes: number
-  uploaded_at: string; status: string; width: number | null; height: number | null
-  duration_seconds: number | null; thumbnail_storage_key: string | null
-  deleted_at: string | null; folder_public_id: string | null; slug: string | null
+declare module 'fastify' {
+  interface FastifyRequest { accessSession: AccessSession | null }
 }
 
-const FILE_SELECT = `SELECT f.id, f.public_id, f.space_id, f.folder_id, f.original_name, f.storage_key, f.mime_type, f.size_bytes, f.uploaded_at, f.status, f.width, f.height, f.duration_seconds, f.thumbnail_storage_key, f.deleted_at, f.slug, fol.public_id AS folder_public_id FROM files f LEFT JOIN folders fol ON fol.id = f.folder_id`
-
-/** Strip path separators and leading dots from a ZIP entry name. */
-const zipEntryName = (name: string) => (name.replace(/[\\/]/g, '_').replace(/^\.+/, '').trim() || 'file').slice(0, 200)
+/** Pick the configured cookie domain that the request host belongs to (host-only cookie otherwise). */
+export function cookieDomainFor(configured: string, host: string): string | undefined {
+  const hostname = host.replace(/:\d+$/, '').toLowerCase()
+  for (const raw of configured.split(',').map((value) => value.trim().toLowerCase()).filter(Boolean)) {
+    const bare = raw.replace(/^\./, '')
+    if (hostname === bare || hostname.endsWith(`.${bare}`)) return raw
+  }
+  return undefined
+}
 
 export function buildServer(overrides: Partial<typeof config> = {}) {
   const settings = { ...config, ...overrides }
@@ -47,6 +49,10 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   const db = openDatabase(settings.databasePath)
   migrate(db, join(process.cwd(), 'backend/migrations'))
   backfillSlugs(db)
+  if (settings.driveSpaceToken) {
+    const now = new Date().toISOString()
+    db.prepare('INSERT INTO shared_spaces (id, public_token, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(public_token) DO NOTHING').run(randomUUID(), settings.driveSpaceToken, settings.driveSpaceName, now, now)
+  }
   const storage = new FileStorage(settings.storageRoot)
   const mediaProcessor = new MediaProcessor(db, storage, settings)
   const processingQueue = new ProcessingQueue({ concurrency: settings.mediaProcessingConcurrency, retryDelayMs: settings.mediaRetryDelayMs, run: (id) => mediaProcessor.process(id) })
@@ -69,9 +75,20 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     bodyLimit: settings.uploadChunkSizeBytes + 1024 * 1024,
   })
 
-  app.addHook('onSend', async (_request, reply) => {
+  // Private by construction: nothing the API serves may be indexed, cached by
+  // shared caches, framed, or leak its URL through the Referer header.
+  app.addHook('onSend', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff')
+    reply.header('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noimageindex')
+    reply.header('Referrer-Policy', 'no-referrer')
+    reply.header('X-Frame-Options', 'DENY')
+    reply.header('Cross-Origin-Resource-Policy', 'same-site')
+    if (!reply.hasHeader('Content-Security-Policy')) reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+    if (request.protocol === 'https') reply.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains')
+    if (!reply.hasHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
   })
+
+  app.get('/robots.txt', async (_request, reply) => reply.type('text/plain').header('Cache-Control', 'public, max-age=86400').send('User-agent: *\nDisallow: /\n'))
 
   app.decorate('processingQueue', processingQueue)
   app.decorate('db', db)
@@ -89,7 +106,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
 
   app.register(cors, {
     origin: (origin, callback) => callback(null, !origin || settings.frontendOrigins.includes(origin)),
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Range', 'X-Checksum-Sha256', 'X-CSRF-Token'],
     credentials: true,
     maxAge: 86400,
@@ -105,19 +122,41 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   })
 
   const passwordVerifier = createPasswordVerifier({ hash: settings.accessPasswordHash, plaintext: settings.accessPassword })
+  const ownerVerifier = createPasswordVerifier({ hash: settings.ownerPasswordHash, plaintext: settings.ownerPassword })
   const authRateLimit = createRateLimiter(settings.authRateLimitMax, settings.authRateLimitWindowMs)
   const CSRF_COOKIE = 'barnus_csrf'
-  const PUBLIC_PATHS = new Set(['/health/live', '/health/ready', '/api/v1/auth/login', '/api/v1/auth/session', '/api/v1/auth/logout'])
-  const isPublic = (request: FastifyRequest) => PUBLIC_PATHS.has(request.url.split('?')[0])
+  const PUBLIC_PATHS = new Set(['/health/live', '/health/ready', '/robots.txt', '/api/v1/auth/login', '/api/v1/auth/session', '/api/v1/auth/logout'])
+  const PUBLIC_PREFIX = '/api/v1/public/'
+  const pathOf = (request: FastifyRequest) => request.url.split('?')[0]
+  const isPublic = (request: FastifyRequest) => PUBLIC_PATHS.has(pathOf(request)) || pathOf(request).startsWith(PUBLIC_PREFIX)
+  const roleOf = (scope: 'owner' | 'legacy') => (scope === 'owner' || !ownerConfigured(settings) ? 'owner' : 'member')
 
+  const readSession = (request: FastifyRequest): (AccessSession & { lastSeenAt: string }) | null => {
+    const token = request.cookies[settings.sessionCookieName] as string | undefined
+    if (!token) return null
+    const row = findSessionByHash(db, hashToken(token))
+    if (!row || !isSessionValid(row, new Date().toISOString())) return null
+    return { id: row.id, scope: row.scope, lastSeenAt: row.last_seen_at }
+  }
+
+  app.decorateRequest('accessSession', null)
   app.addHook('onRequest', async (request) => {
     if (settings.authDisabled || request.method === 'OPTIONS' || isPublic(request)) return
-    const token = request.cookies[settings.sessionCookieName] as string | undefined
-    if (!token) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.')
-    const row = findSessionByHash(db, hashToken(token))
-    const now = new Date().toISOString()
-    if (!row || !isSessionValid(row, now)) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.')
-    if (Date.parse(row.last_seen_at) < Date.now() - 60_000) touchSession(db, row.id, now)
+    const session = readSession(request)
+    if (!session) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.')
+    if (Date.parse(session.lastSeenAt) < Date.now() - 60_000) touchSession(db, session.id, new Date().toISOString())
+    request.accessSession = { id: session.id, scope: session.scope }
+  })
+
+  // Every space-scoped route is authorized here, so no handler can forget it.
+  app.addHook('preHandler', async (request) => {
+    const params = request.params as { token?: unknown } | undefined
+    if (typeof params?.token !== 'string' || !pathOf(request).startsWith('/api/v1/spaces/')) return
+    const found = space(params.token)
+    if (!found) throw new ApiError(404, 'SPACE_NOT_FOUND', 'This shared space does not exist.')
+    const access = spaceAccess(db, settings, request.accessSession, found)
+    if (access === 'hidden') throw new ApiError(404, 'SPACE_NOT_FOUND', 'This shared space does not exist.')
+    if (access === 'locked' && !/\/(unlock|lock)$/.test(request.routeOptions.url ?? '')) throw new ApiError(423, 'SPACE_LOCKED', 'This folder is locked.')
   })
 
   app.addHook('preHandler', async (request) => {
@@ -172,24 +211,9 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     return found
   }
 
-  const fileResponse = (row: FileRow) => ({
-    id: row.public_id,
-    name: row.original_name,
-    mimeType: row.mime_type,
-    sizeBytes: row.size_bytes,
-    uploadedAt: row.uploaded_at,
-    folderId: row.folder_public_id ?? null,
-    status: row.status,
-    width: row.width,
-    height: row.height,
-    durationSeconds: row.duration_seconds,
-    hasThumbnail: Boolean(row.thumbnail_storage_key),
-    slug: row.slug,
-  })
-
   const cookieOptions = (request: FastifyRequest) => ({
     path: '/',
-    domain: settings.sessionCookieDomain || undefined,
+    domain: cookieDomainFor(settings.sessionCookieDomain, request.host),
     httpOnly: true,
     secure: request.protocol === 'https',
     sameSite: 'lax' as const,
@@ -199,58 +223,84 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   app.post('/api/v1/auth/login', async (request, reply) => {
     if (!authRateLimit(request)) throw new ApiError(429, 'RATE_LIMITED', 'Too many attempts. Please try again shortly.')
     const password = (request.body as { password?: unknown } | undefined)?.password
-    if (typeof password !== 'string') throw new ApiError(400, 'INVALID_REQUEST', 'A password is required.')
-    const ok = await passwordVerifier.verify(password)
-    if (!ok) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
+    if (typeof password !== 'string' || password.length > 1024) throw new ApiError(400, 'INVALID_REQUEST', 'A password is required.')
+    const [owner, legacy] = await Promise.all([ownerVerifier.verify(password), passwordVerifier.verify(password)])
+    if (!owner && !legacy) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
+    const scope = owner ? 'owner' : 'legacy'
+    // Rotate: a new login always replaces any session this browser already had.
+    const previous = request.cookies[settings.sessionCookieName] as string | undefined
+    if (previous) revokeSession(db, hashToken(previous), new Date().toISOString())
     const token = newSessionToken()
     const now = new Date().toISOString()
     const expiresAt = new Date(Date.now() + settings.sessionTtlDays * 86400000).toISOString()
-    createSession(db, hashToken(token), expiresAt, now)
+    createSession(db, hashToken(token), expiresAt, now, scope)
     const csrf = newCsrfToken()
     reply.setCookie(settings.sessionCookieName, token, cookieOptions(request))
     reply.setCookie(CSRF_COOKIE, csrf, { ...cookieOptions(request), httpOnly: false })
-    return { authenticated: true }
+    return { authenticated: true, role: roleOf(scope) }
   })
 
   app.post('/api/v1/auth/logout', async (request, reply) => {
     const token = request.cookies[settings.sessionCookieName] as string | undefined
     if (token) revokeSession(db, hashToken(token), new Date().toISOString())
-    reply.clearCookie(settings.sessionCookieName, { path: '/', domain: settings.sessionCookieDomain || undefined })
-    reply.clearCookie(CSRF_COOKIE, { path: '/', domain: settings.sessionCookieDomain || undefined })
+    const domain = cookieDomainFor(settings.sessionCookieDomain, request.host)
+    reply.clearCookie(settings.sessionCookieName, { path: '/', domain })
+    reply.clearCookie(CSRF_COOKIE, { path: '/', domain })
     return { authenticated: false }
   })
 
-  app.get('/api/v1/auth/session', async (request) => {
-    const token = request.cookies[settings.sessionCookieName] as string | undefined
-    if (token) {
-      const row = findSessionByHash(db, hashToken(token))
-      if (row && isSessionValid(row, new Date().toISOString())) return { authenticated: true }
-    }
-    return { authenticated: false }
+  app.get('/api/v1/auth/session', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
+    const session = readSession(request)
+    return session ? { authenticated: true, role: roleOf(session.scope) } : { authenticated: false }
   })
 
   app.get('/api/v1/files/by-slug/:slug', async (request) => {
     const { slug } = request.params as { slug: string }
     const row = db.prepare(`${FILE_SELECT} WHERE f.slug = ? AND f.deleted_at IS NULL`).get(slug) as FileRow | undefined
-    if (!row) throw new ApiError(404, 'FILE_NOT_FOUND', 'This file is not available.')
-    const spaceRow = db.prepare('SELECT public_token FROM shared_spaces WHERE id = ?').get(row.space_id) as { public_token: string }
+    const spaceRow = row ? db.prepare('SELECT id, public_token, name, created_at, updated_at FROM shared_spaces WHERE id = ?').get(row.space_id) as SpaceRow : undefined
+    const access = spaceRow ? spaceAccess(db, settings, request.accessSession, spaceRow) : 'hidden'
+    if (!row || !spaceRow || access === 'hidden') throw new ApiError(404, 'FILE_NOT_FOUND', 'This file is not available.')
+    if (access === 'locked') throw new ApiError(423, 'SPACE_LOCKED', 'This folder is locked.')
     return { spaceToken: spaceRow.public_token, file: fileResponse(row) }
   })
 
-  const normalizeIds = (value: unknown): string[] => {
-    if (!Array.isArray(value) || value.length === 0 || value.length > 1000) {
-      throw new ApiError(400, 'INVALID_REQUEST', 'A valid list of file ids is required.')
-    }
-    const ids = value.filter((item): item is string => typeof item === 'string' && item.length > 0)
-    if (ids.length === 0) throw new ApiError(400, 'INVALID_REQUEST', 'A valid list of file ids is required.')
-    return [...new Set(ids)]
-  }
+  // Spaces this session can see. The vault is listed for the owner, flagged locked until unlocked.
+  app.get('/api/v1/spaces', async (request) => {
+    const rows = db.prepare('SELECT id, public_token, name, created_at, updated_at FROM shared_spaces ORDER BY created_at').all() as SpaceRow[]
+    return rows.flatMap((row) => {
+      const access = spaceAccess(db, settings, request.accessSession, row)
+      if (access === 'hidden') return []
+      const kind = row.public_token === settings.driveSpaceToken ? 'drive' : row.public_token === settings.vaultSpaceToken ? 'vault' : 'space'
+      return [{ token: row.public_token, name: row.name, kind, locked: access === 'locked' }]
+    }).sort((a, b) => (a.kind === 'drive' ? -1 : b.kind === 'drive' ? 1 : 0))
+  })
+
+  app.post('/api/v1/spaces/:token/unlock', async (request) => {
+    if (!authRateLimit(request)) throw new ApiError(429, 'RATE_LIMITED', 'Too many attempts. Please try again shortly.')
+    const found = requireSpace((request.params as { token: string }).token)
+    const session = request.accessSession
+    if (!session || settings.authDisabled) return { unlocked: true }
+    if (spaceAccess(db, settings, session, found) === 'ok') return { unlocked: true }
+    const password = (request.body as { password?: unknown } | undefined)?.password
+    if (typeof password !== 'string' || !(await passwordVerifier.verify(password))) throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.')
+    unlockSpace(db, session.id, found.id)
+    return { unlocked: true }
+  })
+
+  app.post('/api/v1/spaces/:token/lock', async (request) => {
+    const found = requireSpace((request.params as { token: string }).token)
+    if (request.accessSession?.scope === 'owner') lockSpace(db, request.accessSession.id, found.id)
+    return { locked: request.accessSession?.scope === 'owner' }
+  })
 
   const uploadCtx = {
     db, storage, settings, processingQueue, requireSpace,
     fileResponseFor: (publicId: string) => fileResponse(db.prepare(`${FILE_SELECT} WHERE f.public_id = ?`).get(publicId) as FileRow),
   }
   registerUploadSessionRoutes(app, uploadCtx)
+  registerDriveRoutes(app, { db, storage, settings, requireSpace })
+  registerShareRoutes(app, { db, storage, settings, requireSpace, rateLimitAuth: authRateLimit })
   cleanupUploadSessions(uploadCtx)
   const sessionCleanupInterval = setInterval(() => cleanupUploadSessions(uploadCtx), settings.uploadSessionCleanupIntervalMs)
   sessionCleanupInterval.unref()
@@ -261,19 +311,11 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     return { token: found.public_token, name: found.name, createdAt: found.created_at, updatedAt: found.updated_at }
   })
 
-  app.get('/api/v1/spaces/:token/folders', async (request) => {
+  app.get('/api/v1/spaces/:token/files', async (request) => {
     const found = requireSpace((request.params as { token: string }).token)
-    const rows = db.prepare('SELECT id, public_id, name, created_at FROM folders WHERE space_id = ? ORDER BY name').all(found.id) as Array<{ public_id: string; name: string; created_at: string }>
-    return rows.map((row) => ({ id: row.public_id, name: row.name, createdAt: row.created_at }))
-  })
-
-  const listFiles = (trash: boolean) => async (request: FastifyRequest<{ Params: { token: string } }>) => {
-    const found = requireSpace(request.params.token)
-    const rows = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.deleted_at IS ${trash ? 'NOT ' : ''}NULL ORDER BY f.uploaded_at DESC`).all(found.id) as FileRow[]
+    const rows = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.deleted_at IS NULL ORDER BY f.uploaded_at DESC`).all(found.id) as FileRow[]
     return rows.map(fileResponse)
-  }
-  app.get('/api/v1/spaces/:token/files', listFiles(false))
-  app.get('/api/v1/spaces/:token/trash', listFiles(true))
+  })
 
   app.get('/api/v1/spaces/:token/files/:publicFileId', async (request) => {
     const { token, publicFileId } = request.params as { token: string; publicFileId: string }
@@ -287,55 +329,8 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     const { token, publicFileId } = request.params as { token: string; publicFileId: string }
     const found = requireSpace(token)
     const row = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ? AND f.deleted_at IS NULL`).get(found.id, publicFileId) as FileRow | undefined
-    if (!row || !storage.exists(row.storage_key)) throw new ApiError(404, 'FILE_NOT_FOUND', 'This file does not exist.')
-    const size = storage.getMetadata(row.storage_key).size
-    let range
-    try { range = parseRange(request.headers.range, size) } catch { return reply.code(416).header('Content-Range', `bytes */${size}`).send() }
-    const download = (request.query as { download?: string }).download === '1'
-    const inline = !download && canPreviewInline(row.mime_type)
-    reply.header('Content-Type', row.mime_type).header('Content-Disposition', contentDisposition(row.original_name, inline)).header('Cache-Control', 'private, max-age=3600').header('Accept-Ranges', 'bytes')
-    if (range) {
-      reply.code(206).header('Content-Range', `bytes ${range.start}-${range.end}/${size}`).header('Content-Length', String(range.end - range.start + 1))
-      return reply.send(storage.createReadStream(row.storage_key, range))
-    }
-    reply.header('Content-Length', String(size))
-    return reply.send(storage.createReadStream(row.storage_key))
-  })
-
-  app.get('/api/v1/spaces/:token/download', async (request, reply) => {
-    const found = requireSpace((request.params as { token: string }).token)
-    const raw = (request.query as { ids?: string }).ids ?? ''
-    const ids = [...new Set(raw.split(',').map((id) => id.trim()).filter(Boolean))]
-    if (ids.length === 0 || ids.length > 500) throw new ApiError(400, 'INVALID_REQUEST', 'A valid list of file ids is required.')
-    const placeholders = ids.map(() => '?').join(',')
-    const rows = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id IN (${placeholders}) AND f.deleted_at IS NULL`).all(found.id, ...ids) as FileRow[]
-    const byId = new Map(rows.map((row) => [row.public_id, row]))
-    const files = ids.map((id) => byId.get(id)).filter((row): row is FileRow => row !== undefined && storage.exists(row.storage_key))
-    if (files.length === 0) throw new ApiError(404, 'FILE_NOT_FOUND', 'None of the requested files are available.')
-
-    // De-duplicate entry names so the archive never contains two identical paths.
-    const used = new Set<string>()
-    const names = files.map((row) => {
-      const base = zipEntryName(row.original_name)
-      let candidate = base
-      let counter = 2
-      while (used.has(candidate)) candidate = `${base.slice(0, 180)} (${counter++})`
-      used.add(candidate)
-      return candidate
-    })
-
-    reply.hijack()
-    reply.raw.writeHead(200, {
-      'Content-Type': 'application/zip',
-      'Content-Disposition': contentDisposition('shared-files.zip', false),
-      'Cache-Control': 'private, max-age=0',
-    })
-    const archive = archiver('zip', { zlib: { level: 6 } })
-    archive.on('warning', (error) => { if (error.code !== 'ENOENT') request.log.warn({ err: error }, 'zip archive warning') })
-    archive.on('error', (error) => { request.log.error({ err: error }, 'zip archive failed'); reply.raw.destroy(error) })
-    archive.pipe(reply.raw)
-    for (let index = 0; index < files.length; index += 1) archive.append(storage.createReadStream(files[index].storage_key), { name: names[index] })
-    await archive.finalize()
+    if (!row) throw new ApiError(404, 'FILE_NOT_FOUND', 'This file does not exist.')
+    return sendStoredFile(request, reply, storage, row, { download: (request.query as { download?: string }).download === '1' })
   })
 
   app.get('/api/v1/spaces/:token/files/:publicFileId/thumbnail', async (request, reply) => {
@@ -343,27 +338,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     const found = requireSpace(token)
     const row = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ? AND f.deleted_at IS NULL`).get(found.id, publicFileId) as FileRow | undefined
     if (!row) throw new ApiError(404, 'FILE_NOT_FOUND', 'This file does not exist.')
-    if (!row.thumbnail_storage_key || !storage.exists(row.thumbnail_storage_key)) throw new ApiError(404, 'THUMBNAIL_NOT_FOUND', 'No preview is available for this file.')
-    const size = storage.getMetadata(row.thumbnail_storage_key).size
-    reply.header('Content-Type', 'image/webp')
-    reply.header('Cache-Control', 'public, max-age=31536000, immutable')
-    reply.header('Content-Length', String(size))
-    return reply.send(storage.createReadStream(row.thumbnail_storage_key))
-  })
-
-  app.post('/api/v1/spaces/:token/folders', async (request, reply) => {
-    const found = requireSpace((request.params as { token: string }).token)
-    const body = (request.body ?? {}) as { name?: unknown }
-    const name = typeof body.name === 'string' ? body.name.trim() : ''
-    if (!name) throw new ApiError(400, 'INVALID_FOLDER', 'Folder name is required.')
-    if (name.length > 255) throw new ApiError(400, 'INVALID_FOLDER', 'Folder name is too long.')
-    const existing = db.prepare('SELECT id FROM folders WHERE space_id = ? AND name = ?').get(found.id, name)
-    if (existing) throw new ApiError(409, 'FOLDER_EXISTS', 'A folder with this name already exists.')
-    const id = randomUUID()
-    const publicId = randomUUID()
-    const now = new Date().toISOString()
-    db.prepare('INSERT INTO folders (id, public_id, space_id, name, created_at) VALUES (?, ?, ?, ?, ?)').run(id, publicId, found.id, name, now)
-    return reply.code(201).send({ folder: { id: publicId, name, createdAt: now } })
+    return sendThumbnail(reply, storage, row.thumbnail_storage_key)
   })
 
   app.post('/api/v1/spaces/:token/files', async (request, reply) => {
@@ -432,12 +407,12 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
       if (!receivedFile) throw new ApiError(400, 'FILE_REQUIRED', 'No file was provided.')
       if (totalBytes === 0) throw new ApiError(400, 'FILE_EMPTY', 'Empty files cannot be uploaded.')
 
-      const mimeType = detectFileType(Buffer.concat(sniff))
+      const mimeType = resolveMimeType(Buffer.concat(sniff), originalName, settings.allowAnyFileType)
       if (!mimeType) throw new ApiError(400, 'INVALID_FILE_TYPE', 'This file type is not supported.')
 
       let folderInternalId: string | null = null
       if (folderId) {
-        const folderRow = db.prepare('SELECT id FROM folders WHERE public_id = ? AND space_id = ?').get(folderId, found.id) as { id: string } | undefined
+        const folderRow = db.prepare('SELECT id FROM folders WHERE public_id = ? AND space_id = ? AND deleted_at IS NULL').get(folderId, found.id) as { id: string } | undefined
         if (!folderRow) throw new ApiError(400, 'INVALID_FOLDER', 'The target folder does not exist in this space.')
         folderInternalId = folderRow.id
       }
@@ -463,59 +438,6 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
       activeUploads--
     }
   })
-  app.post('/api/v1/spaces/:token/trash', async (request) => {
-    const found = requireSpace((request.params as { token: string }).token)
-    const ids = normalizeIds((request.body as { ids?: unknown } | undefined)?.ids)
-    const now = new Date().toISOString()
-    const moved: FileRow[] = []
-    db.transaction(() => {
-      for (const id of ids) {
-        const row = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ?`).get(found.id, id) as FileRow | undefined
-        if (!row) throw new ApiError(404, 'FILE_NOT_FOUND', 'A file was not found.')
-        if (row.deleted_at) continue
-        db.prepare('UPDATE files SET deleted_at = ? WHERE id = ?').run(now, row.id)
-        moved.push({ ...row, deleted_at: now })
-      }
-    })()
-    return { files: moved.map(fileResponse) }
-  })
-
-  app.post('/api/v1/spaces/:token/restore', async (request) => {
-    const found = requireSpace((request.params as { token: string }).token)
-    const ids = normalizeIds((request.body as { ids?: unknown } | undefined)?.ids)
-    const restored: FileRow[] = []
-    db.transaction(() => {
-      for (const id of ids) {
-        const row = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ?`).get(found.id, id) as FileRow | undefined
-        if (!row) throw new ApiError(404, 'FILE_NOT_FOUND', 'A file was not found.')
-        if (!row.deleted_at) continue
-        db.prepare('UPDATE files SET deleted_at = NULL WHERE id = ?').run(row.id)
-        restored.push({ ...row, deleted_at: null })
-      }
-    })()
-    return { files: restored.map(fileResponse) }
-  })
-
-  app.delete('/api/v1/spaces/:token/trash', async (request) => {
-    const found = requireSpace((request.params as { token: string }).token)
-    const ids = normalizeIds((request.body as { ids?: unknown } | undefined)?.ids)
-    let deleted = 0
-    for (const id of ids) {
-      const row = db.prepare(`${FILE_SELECT} WHERE f.space_id = ? AND f.public_id = ?`).get(found.id, id) as FileRow | undefined
-      if (!row) throw new ApiError(404, 'FILE_NOT_FOUND', 'A file was not found.')
-      if (!row.deleted_at) throw new ApiError(409, 'NOT_IN_TRASH', 'Only files in Trash can be permanently deleted.')
-      try {
-        if (row.thumbnail_storage_key) storage.remove(row.thumbnail_storage_key)
-        storage.remove(row.storage_key)
-      } catch {
-        throw new ApiError(500, 'STORAGE_ERROR', 'The file could not be fully removed. Please try again.')
-      }
-      db.prepare('DELETE FROM files WHERE id = ?').run(row.id)
-      deleted++
-    }
-    return { deleted }
-  })
-
   return app
 }
 
