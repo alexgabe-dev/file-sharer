@@ -19,6 +19,7 @@ backend/dist
 backend/dist-test
 backend/dist-frontend-test
 backend/data
+/data
 backups
 
 # TypeScript incremental build info
