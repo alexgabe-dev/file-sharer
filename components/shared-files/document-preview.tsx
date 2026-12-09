@@ -67,18 +67,20 @@ function PdfPreview({ url, onError }: { url: string; onError: () => void }) {
 
   useEffect(() => {
     let cancelled = false
-    let loaded: PDFDocumentProxy | null = null
+    // PDF.js 6 tears a document down through its loading task (the document has no destroy()).
+    let task: { destroy: () => Promise<void> } | null = null
     setDoc(null)
     loadPdfjs().then(async (pdfjs) => {
-      const task = pdfjs.getDocument({ url, withCredentials: true, useSystemFonts: true, disableRange: true })
-      loaded = await task.promise
+      const loading = pdfjs.getDocument({ url, withCredentials: true, useSystemFonts: true, disableRange: true })
+      task = loading
+      const loaded = await loading.promise
       const first = await loaded.getPage(1)
       const viewport = first.getViewport({ scale: 1 })
-      if (cancelled) { void loaded.destroy(); return }
+      if (cancelled) return
       setRatio(viewport.height / viewport.width)
       setDoc(loaded)
     }).catch(() => { if (!cancelled) onError() })
-    return () => { cancelled = true; void loaded?.destroy() }
+    return () => { cancelled = true; void task?.destroy() }
   }, [url, onError])
 
   // Page counter follows the page nearest the top of the viewport.
