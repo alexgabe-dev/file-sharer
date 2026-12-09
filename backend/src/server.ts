@@ -1,4 +1,4 @@
-import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
+import Fastify, { LogController, type FastifyReply, type FastifyRequest } from 'fastify'
 import cors from '@fastify/cors'
 import cookie from '@fastify/cookie'
 import multipart from '@fastify/multipart'
@@ -75,6 +75,9 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
         },
       },
     },
+    // Every request used to be logged, so bot scans buried everything else. Now only what needs
+    // attention is: server errors (below) plus warnings and lifecycle events.
+    logController: new LogController({ disableRequestLogging: true }),
     requestIdHeader: 'x-request-id',
     trustProxy: true,
     bodyLimit: settings.uploadChunkSizeBytes + 1024 * 1024,
@@ -221,7 +224,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   reclassifyMedia(db, storage)
   for (const id of mediaProcessor.findReconcileableIds()) processingQueue.enqueue(id)
 
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     if (error instanceof ApiError) {
       return reply.code(error.status).send({ error: { code: error.code, message: error.message } })
     }
@@ -239,6 +242,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     if (statusCode && statusCode >= 400 && statusCode < 500) {
       return reply.code(statusCode).send({ error: { code: 'INVALID_REQUEST', message: 'The request is invalid.' } })
     }
+    request.log.error({ err: error, method: request.method, url: redactUrl(request.url), remoteAddress: request.ip }, 'request failed')
     return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong.' } })
   })
 

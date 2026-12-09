@@ -153,4 +153,4 @@ Operational variables (in `backend/.env`):
 
 Commands: `backend:migrate`, `backend:status`, `backend:backup`, `backend:restore`, `backend:reconcile`.
 
-See `docs/OPERATIONS.md` for the full Ubuntu runbook (service user, systemd, nginx, health checks, deployment, rollback) and `docs/BACKUP_RESTORE.md` for backup/restore procedures. A systemd unit example is at `docs/shared-files.service.example`.
+See `docs/OPERATIONS.md` for the full Ubuntu runbook (service user, systemd, nginx, health checks, deployment, rollback) and `docs/BACKUP_RESTORE.md` for backup/restore procedures. A systemd unit example is at `docs/file-sharer.service.example`.

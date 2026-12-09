@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, Loader2, LogOut, Pause, Play, Plus, RotateCcw, CircleX, Settings2, Star, Trash2, Unlock, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, Loader2, LogOut, Pause, Play, Plus, RotateCcw, CircleX, Settings2, Star, Trash2, LockOpen, X } from 'lucide-react'
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
@@ -61,7 +61,12 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
       <div className="flex items-center justify-between pb-2 pl-3 pr-1.5"><p className="vz-eyebrow">Védett mappák</p>{onNewVault && <button onClick={onNewVault} aria-label="Új védett mappa" title="Új védett mappa" className="flex size-6 items-center justify-center rounded-[4px] text-[#7d878e] transition hover:bg-[#ffffff0d] hover:text-[#ff5c35]"><Plus className="size-3.5" /></button>}</div>
       {others.map((space) => <div key={space.token} className="group relative rounded-[6px] data-[drop=true]:bg-[#ff5c3524] data-[drop=true]:ring-1 data-[drop=true]:ring-[#ff5c35]" {...dropProps(space.token)}>
         <button onClick={() => onSpace(space.token)} aria-current={space.token === activeToken ? 'page' : undefined} className={`vz-nav-item ${space.custom && onVaultSettings && !space.locked ? 'pr-16' : 'pr-10'}`}>
-          {space.locked ? <Lock className="size-[18px] shrink-0" strokeWidth={1.75} /> : <Unlock className="size-[18px] shrink-0" strokeWidth={1.75} />}<span className="truncate">{space.name}</span>
+          {/* Open vs locked must read at a glance: open is an orange open lock, locked a grey closed one. */}
+          {space.locked
+            ? <Lock className="size-[18px] shrink-0 text-[#6b747b]" strokeWidth={1.75} aria-hidden />
+            : <LockOpen className="size-[18px] shrink-0 text-[#ff5c35]" strokeWidth={2} aria-hidden />}
+          <span className="truncate">{space.name}</span>
+          <span className="sr-only">{space.locked ? ' (zárolva)' : ' (nyitva)'}</span>
         </button>
         <span className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center">
           {!space.locked && space.custom && onVaultSettings && <button onClick={() => onVaultSettings(space)} aria-label={`${space.name} beállításai`} title="Beállítások" className="flex size-7 items-center justify-center rounded-[4px] text-[#92969b] opacity-0 transition hover:bg-[#ffffff0d] hover:text-[#ff5c35] focus-visible:opacity-100 group-hover:opacity-100"><Settings2 className="size-3.5" /></button>}

@@ -84,6 +84,6 @@ SQLite runs in WAL mode with `foreign_keys=ON`, a `busy_timeout`, and `synchrono
 
 Set `FRONTEND_ORIGIN` to the exact Vercel origin (comma-separated). CORS is strict and limited to `GET`, `POST`, `DELETE`, and `OPTIONS`. Rate limiting and upload concurrency are enforced in-process (no Redis). See `backend/.env.example` for `MAX_UPLOAD_BYTES`, `MAX_FILES_PER_SPACE`, `MAX_SPACE_STORAGE_BYTES`, and the rate/cleanup tuning.
 
-nginx should terminate HTTPS and proxy `api.example.com` to `127.0.0.1:3001`. Use `client_max_body_size`, `proxy_request_buffering off`, `proxy_buffering off`, and long `proxy_read_timeout`/`proxy_send_timeout` aligned with the backend limits. See `docs/nginx.conf.example`.
+nginx should terminate HTTPS and proxy `api.example.com` to `127.0.0.1:7878`. Use `client_max_body_size`, `proxy_request_buffering off`, `proxy_buffering off`, and long `proxy_read_timeout`/`proxy_send_timeout` aligned with the backend limits. See `docs/nginx.conf.example`.
 
 Back up both the SQLite database and storage directory consistently. The backend binds localhost by default, so nginx is the public TLS boundary.

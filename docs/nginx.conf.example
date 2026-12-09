@@ -1,9 +1,9 @@
-# api.barnus.vizitor.hu — terminate HTTPS and proxy to the Fastify backend on 127.0.0.1:3001.
+# api.tarhely.vizitor.hu (and legacy api.barnus.vizitor.hu) — terminate HTTPS and proxy to the Fastify backend on 127.0.0.1:7878.
 # Uploads go DIRECTLY from the browser to this server; never proxy upload bytes through Vercel.
 # TLS is assumed to be provisioned separately (e.g. Certbot); real certificates/domains are not configured here.
 #
-# The backend sets an HttpOnly session cookie scoped to .barnus.vizitor.hu (SESSION_COOKIE_DOMAIN)
-# so both barnus.vizitor.hu and api.barnus.vizitor.hu share it; nginx passes Set-Cookie through unchanged.
+# The backend sets an HttpOnly session cookie scoped to .tarhely.vizitor.hu (SESSION_COOKIE_DOMAIN)
+# so both tarhely.vizitor.hu and api.tarhely.vizitor.hu share it; nginx passes Set-Cookie through unchanged.
 server {
     listen 443 ssl http2;
     server_name api.barnus.vizitor.hu api.tarhely.vizitor.hu;
@@ -21,7 +21,7 @@ server {
     add_header X-Frame-Options DENY always;
 
     location / {
-        proxy_pass http://127.0.0.1:3001;
+        proxy_pass http://127.0.0.1:7878;
         proxy_http_version 1.1;
 
         proxy_set_header Host $host;
