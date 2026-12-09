@@ -73,7 +73,7 @@ A menük neve gyakran változik; ha valami nem stimmel, az adott alkalmazás sú
 |---|---|---|
 | `list_spaces` | Tárhelyek (meghajtó, védett mappák) és foglaltság | |
 | `list_folder` | Egy mappa tartalma | |
-| `search` | Keresés név és útvonal szerint (ékezet nélkül is) | |
+| `search` | Keresés név és útvonal szerint, valamint a PDF-, Word- és szöveges fájlok tartalmában (ékezet nélkül is); a tartalmi találatok kiemelt részletet adnak | |
 | `recent_files` | Legutóbbi fájlok, fájlkérőn feltöltőkkel | |
 | `read_file` | Szöveg, PDF, Word (.docx) szövege; képek előnézete | |
 | `get_download_link` | 30 perces letöltési link (fájl vagy mappa ZIP) | |

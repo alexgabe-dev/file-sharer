@@ -16,6 +16,7 @@ import { MAX_FILENAME_LENGTH, SNIFF_BYTES, resolveMimeType } from './security/up
 import { createRateLimiter } from './rate-limit'
 import { MediaProcessor } from './media/processor'
 import { ProcessingQueue } from './media/queue'
+import { createTextIndex } from './search/text-index'
 import { reclassifyMedia } from './media/reclassify'
 import { finalizeUploadedFile } from './uploads/finalize'
 import { registerUploadSessionRoutes, cleanupUploadSessions } from './uploads/sessions'
@@ -64,6 +65,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   const storage = new FileStorage(settings.storageRoot)
   const mediaProcessor = new MediaProcessor(db, storage, settings)
   const processingQueue = new ProcessingQueue({ concurrency: settings.mediaProcessingConcurrency, retryDelayMs: settings.mediaRetryDelayMs, run: (id) => mediaProcessor.process(id) })
+  const textIndex = createTextIndex({ db, storage })
   const app = Fastify({
     logger: {
       level: settings.logLevel,
@@ -267,6 +269,16 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   // media jobs interrupted by a previous shutdown/restart.
   reclassifyMedia(db, storage)
   for (const id of mediaProcessor.findReconcileableIds()) processingQueue.enqueue(id)
+
+  // Content search: index files not read yet (all of them after an upgrade), then
+  // new ones as they arrive. Any successful upload or change kicks the worker.
+  app.decorate('textIndex', textIndex)
+  textIndex.start()
+  app.addHook('onClose', () => textIndex.stop())
+  app.addHook('onResponse', (request, reply, done) => {
+    if (request.method !== 'GET' && reply.statusCode < 300 && request.url.startsWith('/api/v1/')) textIndex.kick()
+    done()
+  })
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof ApiError) {
@@ -588,7 +600,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     fileResponseFor: (publicId: string) => fileResponse(db.prepare(`${FILE_SELECT} WHERE f.public_id = ?`).get(publicId) as FileRow),
   }
   registerUploadSessionRoutes(app, uploadCtx)
-  registerDriveRoutes(app, { db, storage, settings, requireSpace })
+  registerDriveRoutes(app, { db, storage, settings, requireSpace, textIndex })
   registerShareRoutes(app, { db, storage, settings, requireSpace, rateLimitAuth: authRateLimit })
   registerRequestRoutes(app, { ...uploadCtx, rateLimitAuth: authRateLimit })
   cleanupUploadSessions(uploadCtx)

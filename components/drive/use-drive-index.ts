@@ -13,7 +13,7 @@ type Data = { folders: Folder[]; files: SharedFile[]; trash: SharedFile[]; trash
  * Everything derived from the loaded files and folders: lookup indexes (built once per data change,
  * O(n)), paths, the breadcrumb, and what the current view shows in which order.
  */
-export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc }: { data: Data; summary: SpaceSummary; nav: Nav; query: string; sortKey: SortKey; sortDesc: boolean }) {
+export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc, contentHits }: { data: Data; summary: SpaceSummary; nav: Nav; query: string; sortKey: SortKey; sortDesc: boolean; contentHits?: ReadonlyMap<string, string | null> }) {
   const rootName = summary.kind === 'drive' ? 'Saját meghajtó' : summary.name
 
   // ---- Indexes ----
@@ -50,10 +50,13 @@ export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc }: 
     let outFiles: SharedFile[] = []
     let location = false
     if (searching) {
-      const needle = fold(query.trim())
+      // Every word must be in the name (in any order); files also match by their content
+      // (PDF, Word, text), found by the server.
+      const words = fold(query.trim()).split(/\s+/).filter(Boolean)
+      const named = (name: string) => { const haystack = fold(name); return words.every((word) => haystack.includes(word)) }
       const pool = nav.section === 'trash' ? { folders: data.trashFolders, files: data.trash } : { folders, files: data.files }
-      outFolders = pool.folders.filter((folder) => fold(folder.name).includes(needle))
-      outFiles = pool.files.filter((file) => fold(file.name).includes(needle))
+      outFolders = pool.folders.filter((folder) => named(folder.name))
+      outFiles = pool.files.filter((file) => named(file.name) || Boolean(contentHits?.has(file.id)))
       location = true
     } else if (nav.section === 'drive') {
       outFolders = childFolders.get(nav.folderId) ?? []
@@ -78,7 +81,7 @@ export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc }: 
       ? (a.sizeBytes - b.sizeBytes) * direction
       : sortKey === 'modified' ? ((a.updatedAt ?? a.uploadedAt) - (b.updatedAt ?? b.uploadedAt)) * direction : byName(a.name, b.name))
     return { shownFolders: sortedFolders, shownFiles: sortedFiles, showLocation: location }
-  }, [searching, query, nav, data.trashFolders, data.trash, data.files, folders, childFolders, filesByFolder, sortKey, sortDesc])
+  }, [searching, query, nav, data.trashFolders, data.trash, data.files, folders, childFolders, filesByFolder, sortKey, sortDesc, contentHits])
 
   const orderedKeys = useMemo(() => [...shownFolders.map((folder) => folderKey(folder.id)), ...shownFiles.map((file) => fileKey(file.id))], [shownFolders, shownFiles])
 
@@ -92,7 +95,10 @@ export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc }: 
   // Trash rows: where the item was and when it was deleted.
   const trashNote = useCallback((folderId: string | null, deletedAt?: number) => `${pathOf(folderId)} · törölve ${formatDate(deletedAt)}`, [pathOf])
 
-  return { rootName, folders, folderById, childFolders, filesByFolder, fileById, pathOf, currentFolder, breadcrumb, searching, shownFolders, shownFiles, showLocation, orderedKeys, resolve, itemName, trashNote }
+  /** The matched passage of a file found by its content (search only). */
+  const excerptOf = useCallback((fileId: string) => (searching ? contentHits?.get(fileId) ?? null : null), [searching, contentHits])
+
+  return { excerptOf, rootName, folders, folderById, childFolders, filesByFolder, fileById, pathOf, currentFolder, breadcrumb, searching, shownFolders, shownFiles, showLocation, orderedKeys, resolve, itemName, trashNote }
 }
 
 function groupBy<T>(items: T[], keyOf: (item: T) => string | null) {

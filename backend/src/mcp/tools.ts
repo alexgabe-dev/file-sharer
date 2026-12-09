@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { McpAuth } from './oauth'
-import { docxText, isDocx, isPdf, isTextLike, pdfText } from './extract'
+import { docxText, isDocx, isPdf, isTextLike, pdfText } from '../search/extract'
 
 /**
  * The tools the AI connector offers. Every tool works through the app's own HTTP API (in-process),
@@ -239,7 +239,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'search', title: 'Keresés', write: false,
-    description: 'Find files and folders by name (accent- and case-insensitive; every word must appear in the name or path). Searches every accessible space unless one is given.',
+    description: 'Find files and folders by name, and files by their content: the text of PDFs, Word (.docx) and text files is indexed (accent- and case-insensitive; every word must appear, in the name/path or in the text). Content matches carry an excerpt with the matched words in «». Searches every accessible space unless one is given.',
     inputSchema: {
       type: 'object', required: ['query'], additionalProperties: false,
       properties: { query: { type: 'string', description: 'Words to look for, e.g. "acme szerződés 2026".' }, space: SPACE_ARG, type: { type: 'string', enum: ['file', 'folder', 'any'], description: 'Default any.' }, limit: { type: 'number', description: 'Max results (default 50, max 200).' } },
@@ -254,7 +254,20 @@ export const TOOLS: Tool[] = [
         const tree = await loadTree(ctx, space)
         const hit = (name: string, path: string) => { const haystack = fold(`${path} ${name}`); return words.every((word) => haystack.includes(word)) }
         if (type !== 'file') for (const folder of tree.folders) if (hit(folder.name, tree.pathOf(folder.id))) results.push(folderOut(tree, folder))
-        if (type !== 'folder') for (const file of tree.files) if (hit(file.name, tree.pathOf(file.folderId))) results.push(fileOut(tree, file))
+        if (type !== 'folder') {
+          const byName = new Set<string>()
+          for (const file of tree.files) if (hit(file.name, tree.pathOf(file.folderId))) { byName.add(file.id); results.push(fileOut(tree, file)) }
+          // Then files whose text matches (best first); trashed files are not in tree.files.
+          const query = str(args, 'query', { max: 200 }).trim()
+          if (query.length >= 2) {
+            const { results: hits } = await ctx.api<{ results: Array<{ fileId: string; snippet: string | null }> }>('GET', `/api/v1/spaces/${space.token}/search?q=${encodeURIComponent(query)}`)
+            for (const found of hits) {
+              const file = tree.files.find((candidate) => candidate.id === found.fileId)
+              if (!file || byName.has(file.id)) continue
+              results.push({ ...fileOut(tree, file), matchedIn: 'content', ...(found.snippet ? { excerpt: found.snippet.replaceAll('\u0002', '«').replaceAll('\u0003', '»') } : {}) })
+            }
+          }
+        }
       }
       return { count: results.length, results: results.slice(0, limit), ...(results.length > limit ? { note: `Showing ${limit} of ${results.length}; refine the query.` } : {}) }
     },

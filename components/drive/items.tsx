@@ -33,7 +33,17 @@ function MenuButton({ name }: { name: string }) {
   return <button type="button" data-action="menu" aria-label={`${name} – műveletek`} title="Műveletek" className="-mr-1 flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 group-data-[selected=true]:opacity-100 max-md:opacity-100 md:mr-0 md:size-8 [@media(hover:none)]:opacity-100"><MoreVertical className="size-4" /></button>
 }
 
-type ItemProps = { selected: boolean; dropTarget?: boolean; draggable: boolean; location?: string }
+type ItemProps = { selected: boolean; dropTarget?: boolean; draggable: boolean; location?: string; excerpt?: string | null }
+
+/** A content-search excerpt; the matched words come marked with \u0002 … \u0003. */
+function Excerpt({ text, className = '' }: { text: string; className?: string }) {
+  // "a \u0002b\u0003 c" → ['a ', 'b\u0003 c']: each piece after the first starts with a marked word.
+  const [lead, ...rest] = text.split('\u0002')
+  return <p className={`text-xs leading-5 text-[#8b949a] ${className}`}>
+    {lead}
+    {rest.map((piece, index) => { const [word, after = ''] = piece.split('\u0003'); return <span key={index}><mark className="rounded-[3px] bg-[#ff5c3524] px-0.5 text-[#ffb39f]">{word}</mark>{after}</span> })}
+  </p>
+}
 
 export const FolderCard = memo(function FolderCard({ folder, selected, dropTarget, draggable, location }: ItemProps & { folder: Folder }) {
   return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={folderKey(folder.id)} data-selected={selected} data-drop={dropTarget} draggable={draggable} className="drive-item group flex h-[58px] min-w-0 cursor-default select-none items-center gap-3 rounded-[10px] border border-border bg-card pl-3 pr-1 transition">
@@ -45,7 +55,7 @@ export const FolderCard = memo(function FolderCard({ folder, selected, dropTarge
   </div>
 })
 
-export const FileCard = memo(function FileCard({ file, selected, draggable, location }: ItemProps & { file: SharedFile }) {
+export const FileCard = memo(function FileCard({ file, selected, draggable, location, excerpt }: ItemProps & { file: SharedFile }) {
   return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={fileKey(file.id)} data-selected={selected} draggable={draggable} className="drive-item drive-card group flex min-w-0 cursor-default select-none flex-col rounded-[10px] border border-border bg-card p-1.5 transition">
     <div className="flex h-9 items-center gap-2 pl-1.5">
       <FileGlyph name={file.name} mimeType={file.mimeType} size="sm" />
@@ -59,20 +69,21 @@ export const FileCard = memo(function FileCard({ file, selected, draggable, loca
       <span className="absolute left-2 top-2"><SelectBox selected={selected} /></span>
     </div>
     <p className="truncate px-1.5 pb-0.5 pt-1.5 text-xs text-muted-foreground">{location ?? `${formatBytes(file.sizeBytes)} · ${formatDate(file.updatedAt ?? file.uploadedAt)}`}</p>
+    {excerpt && <Excerpt text={excerpt} className="line-clamp-2 px-1.5 pb-1" />}
   </div>
 })
 
-export const ListRow = memo(function ListRow({ item, selected, dropTarget, draggable, location }: ItemProps & { item: { kind: 'folder'; folder: Folder } | { kind: 'file'; file: SharedFile } }) {
+export const ListRow = memo(function ListRow({ item, selected, dropTarget, draggable, location, excerpt }: ItemProps & { item: { kind: 'folder'; folder: Folder } | { kind: 'file'; file: SharedFile } }) {
   const isFolder = item.kind === 'folder'
   const name = isFolder ? item.folder.name : item.file.name
   const key = isFolder ? folderKey(item.folder.id) : fileKey(item.file.id)
   const starred = isFolder ? item.folder.starred : item.file.starred
   const modified = isFolder ? item.folder.updatedAt : (item.file.updatedAt ?? item.file.uploadedAt)
-  return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={key} data-selected={selected} data-drop={dropTarget} draggable={draggable} className="drive-item drive-row group grid min-h-[60px] py-2 md:h-[60px] md:py-0 cursor-default select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-transparent px-3 transition md:grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto] md:gap-4">
+  return <div role="row" aria-selected={selected} tabIndex={selected ? 0 : -1} data-key={key} data-selected={selected} data-drop={dropTarget} draggable={draggable} className={`drive-item drive-row group grid min-h-[60px] py-2 ${excerpt ? 'md:py-2.5' : 'md:h-[60px] md:py-0'} cursor-default select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-transparent px-3 transition md:grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto] md:gap-4`}>
     <SelectBox selected={selected} />
     <div className="flex min-w-0 items-center gap-3">
       {isFolder ? <span className="flex w-[34px] shrink-0 justify-center"><FolderGlyph className="h-[27px] w-[34px]" /></span> : item.file.thumbnailUrl && item.file.kind !== 'document' ? <span className="flex h-[34px] w-[34px] shrink-0 overflow-hidden rounded-[5px] bg-secondary"><img src={item.file.thumbnailUrl} alt="" loading="lazy" decoding="async" draggable={false} className="size-full object-cover" /></span> : <FileGlyph name={name} mimeType={item.file.mimeType} />}
-      <div className="min-w-0"><p className={`font-mono font-medium text-[#eef1f2] max-md:line-clamp-2 max-md:[overflow-wrap:anywhere] md:truncate ${isFolder ? 'text-[0.9375rem]' : 'text-sm'}`} title={name}>{name}</p>{location && <p className="truncate text-xs text-muted-foreground">{location}</p>}</div>
+      <div className="min-w-0"><p className={`font-mono font-medium text-[#eef1f2] max-md:line-clamp-2 max-md:[overflow-wrap:anywhere] md:truncate ${isFolder ? 'text-[0.9375rem]' : 'text-sm'}`} title={name}>{name}</p>{location && <p className="truncate text-xs text-muted-foreground">{location}</p>}{excerpt && <Excerpt text={excerpt} className="mt-0.5 line-clamp-2" />}</div>
       {starred && <Star className="size-3.5 shrink-0 fill-[#ff5c35] text-[#ff5c35]" aria-label="Csillagozott" />}
     </div>
     <span className="hidden truncate text-[0.8125rem] text-[#9aa4aa] md:block">{isFolder ? 'Mappa' : fileFamily(name, item.file.mimeType).label}</span>

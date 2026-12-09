@@ -9,7 +9,7 @@ import { useFileSpace } from '@/lib/files/use-file-space'
 import { downloadFile } from '@/lib/files/share'
 import {
   createFolder, emptyTrash, getUsage, listRequests, listShares, moveItems, purgeItems, requestUrl, restoreItems, revokeRequest,
-  revokeShare, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type Usage,
+  revokeShare, searchContent, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type Usage,
 } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 import { formatBytes, formatDate } from '@/lib/drive/format'
@@ -184,9 +184,25 @@ export function DriveWorkspace(props: Props) {
 
   const sync = useCallback(async () => { await reload(); refreshUsage() }, [reload, refreshUsage])
 
-  const index = useDriveIndex({ data: space, summary, nav, query, sortKey, sortDesc })
+  // Content search (PDF, Word, text): asked from the server a moment after typing stops.
+  const [contentHits, setContentHits] = useState<{ token: string; query: string; hits: Map<string, string | null> } | null>(null)
+  useEffect(() => {
+    const trimmed = query.trim()
+    if (trimmed.length < 2) return
+    let current = true
+    const timer = setTimeout(() => {
+      searchContent(token, trimmed)
+        .then(({ results }) => { if (current) setContentHits({ token, query: trimmed, hits: new Map(results.map((hit) => [hit.fileId, hit.snippet])) }) })
+        .catch(() => { /* name search still works */ })
+    }, 250)
+    return () => { current = false; clearTimeout(timer) }
+  }, [query, token])
+  // Results of an earlier query or another space are never shown.
+  const liveHits = contentHits && contentHits.token === token && contentHits.query === query.trim() ? contentHits.hits : undefined
+
+  const index = useDriveIndex({ data: space, summary, nav, query, sortKey, sortDesc, contentHits: liveHits })
   const { rootName, folders, folderById, childFolders, filesByFolder, fileById, pathOf, currentFolder, breadcrumb, searching } = index
-  const { shownFolders, shownFiles, showLocation, orderedKeys, resolve, itemName, trashNote } = index
+  const { shownFolders, shownFiles, showLocation, orderedKeys, resolve, itemName, trashNote, excerptOf } = index
   const inTrash = nav.section === 'trash'
 
   // The current folder disappeared (deleted elsewhere / bad URL): go to the root.
@@ -650,7 +666,7 @@ export function DriveWorkspace(props: Props) {
         {shownFolders.map((folder) => <ListRow key={folder.id} item={{ kind: 'folder', folder }} selected={selected.has(folderKey(folder.id))}
           dropTarget={dropKey === folderKey(folder.id)} draggable={draggable} location={locationOf(folder.parentId ?? null, folder.deletedAt)} />)}
         {shownFiles.map((file) => <ListRow key={file.id} item={{ kind: 'file', file }} selected={selected.has(fileKey(file.id))}
-          draggable={draggable} location={locationOf(folderOf(file), file.deletedAt)} />)}
+          draggable={draggable} location={locationOf(folderOf(file), file.deletedAt)} excerpt={excerptOf(file.id)} />)}
       </div> : <div data-surface="true" className="space-y-6 p-2">
         {shownFolders.length > 0 && <div data-surface="true">
           <p className="vz-eyebrow mb-3 px-1">Mappák</p>
@@ -660,7 +676,7 @@ export function DriveWorkspace(props: Props) {
         {shownFiles.length > 0 && <div data-surface="true">
           <p className="vz-eyebrow mb-3 px-1">Fájlok</p>
           <div data-surface="true" className={GRID}>{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={selected.has(fileKey(file.id))}
-            draggable={draggable} location={showLocation ? pathOf(folderOf(file)) : undefined} />)}</div>
+            draggable={draggable} location={showLocation ? pathOf(folderOf(file)) : undefined} excerpt={excerptOf(file.id)} />)}</div>
         </div>}
       </div>
 

@@ -12,6 +12,8 @@ With `NEXT_PUBLIC_APP_MODE=drive` the same frontend becomes the vizitor tárhely
 
 AI connector: with `MCP_ENABLED=true` the API also serves an MCP server at `/mcp` (OAuth 2.1) that ChatGPT, Claude and Gemini can use to browse, read and organise the drive. See `docs/MCP.md`.
 
+Search: the drive finds files by name and by content (PDF, Word, text), accents optional, with the matching passage highlighted.
+
 Two-step sign-in: the owner login asks for a passkey (Touch ID / Face ID / Windows Hello) or a 6-digit e-mail code. See "Two-step sign-in" in `docs/OPERATIONS.md`.
 
 Scripts: `npm run typecheck`, `npm run lint`, `npm run test` (frontend + backend suites), `npm run build`, `npm run backend:build`, and the operational CLIs `backend:migrate`, `backend:status`, `backend:backup`, `backend:restore`, `backend:reconcile`.

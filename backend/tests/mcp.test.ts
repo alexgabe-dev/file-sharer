@@ -214,6 +214,15 @@ test('MCP tools: browse, read, organise, links, vault access, read-only and revo
   const found = await tool('search', { query: 'ugyfelek brief' })
   assert.equal(found.data.count, 1)
 
+  // ...and over the text of Word, PDF and text files, with an excerpt.
+  await (app as unknown as { textIndex: { waitUntilIdle: () => Promise<void> } }).textIndex.waitUntilIdle()
+  const inWord = await tool('search', { query: 'webfejlesztesi szerzodes' })
+  const wordHit = (inWord.data.results as Array<{ name: string; matchedIn?: string; excerpt?: string }>)[0]
+  assert.equal(wordHit.name, 'szerzodes-acme.docx')
+  assert.equal(wordHit.matchedIn, 'content')
+  assert.match(String(wordHit.excerpt), /«webfejlesztési» «szerződés»/)
+  assert.deepEqual(((await tool('search', { query: 'marcius hatarido' })).data.results as Array<{ name: string }>).map((item) => item.name), ['brief.md'])
+
   // Reading text, Word and PDF.
   assert.match(String((await tool('read_file', { path: '/ügyfelek/acme/brief.md' })).data.text), /Határidő: március 31\./)
   const word = await tool('read_file', { path: '/szerzodes-acme.docx' })

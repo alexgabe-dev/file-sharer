@@ -9,12 +9,14 @@ import type { config } from '../config'
 import type { FileStorage } from '../storage/file-storage'
 import { chunked, cleanName, FILE_SELECT, fileResponse, FOLDER_SELECT, folderResponse, folderSubtreeIds, isAncestorOrSelf, type FileRow, type FolderRow, type SpaceRow } from './model'
 import { streamZip, zipSegment, type ZipEntry } from './stream'
+import type { TextIndex } from '../search/text-index'
 
 export type DriveContext = {
   db: Database.Database
   storage: FileStorage
   settings: typeof config
   requireSpace: (token: string) => SpaceRow
+  textIndex?: TextIndex
 }
 
 type IdsBody = { ids?: unknown; folderIds?: unknown; all?: unknown }
@@ -71,6 +73,16 @@ export function registerDriveRoutes(app: FastifyInstance, ctx: DriveContext) {
   }
 
   // ---- Reads ---------------------------------------------------------------
+
+  // Content search: files whose name or text (PDF, Word, text files) contains every word.
+  // Snippets mark the matched words with \u0002 … \u0003. Trashed files are included;
+  // the client shows them only while browsing the Trash.
+  app.get('/api/v1/spaces/:token/search', async (request) => {
+    const found = spaceOf(request)
+    const { q } = request.query as { q?: unknown }
+    if (typeof q !== 'string' || q.trim().length < 2 || q.length > 200) throw new ApiError(400, 'INVALID_QUERY', 'A search of 2–200 characters is required.')
+    return { results: ctx.textIndex ? ctx.textIndex.search(found.id, q) : [] }
+  })
 
   app.get('/api/v1/spaces/:token/folders', async (request) => {
     const found = spaceOf(request)
