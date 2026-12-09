@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, Fingerprint, Loader2, Mail, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ClipboardPaste, Fingerprint, Loader2, Mail, ShieldCheck } from 'lucide-react'
 import { startAuthentication, browserSupportsWebAuthn } from '@simplewebauthn/browser'
 import { ApiError, loginPasskeyOptions, sendLoginCode, verifyLoginCode, verifyLoginPasskey, type SecondFactorChallenge } from '@/lib/api/client'
 import { Logo } from './chrome'
@@ -21,6 +21,13 @@ function failure(error: unknown) {
   // The browser's own passkey dialog was closed or timed out.
   if (error instanceof Error && (error.name === 'NotAllowedError' || error.name === 'AbortError')) return 'A passkey-es belépés megszakadt. Próbáld újra.'
   return 'Nem sikerült. Próbáld újra.'
+}
+
+/** The 6-digit code in typed, pasted or autofilled text. */
+function codeFrom(raw: string) {
+  const compact = raw.replace(/(\d)[ \u00a0-](?=\d)/g, '$1')
+  const standalone = /(?<!\d)\d{6}(?!\d)/.exec(compact)
+  return standalone ? standalone[0] : compact.replace(/\D/g, '').slice(0, 6)
 }
 
 /** "Touch ID", "Face ID" or a generic name for the button, guessed from the device. */
@@ -83,10 +90,20 @@ export function SecondFactorScreen({ challenge, onDone, onBack }: { challenge: S
     if (!ok) { setCode(''); input.current?.focus() }
   }
   const onCode = (raw: string) => {
-    const digits = raw.replace(/\D/g, '').slice(0, 6)
+    // A whole copied line ("Ellenőrző kód: 123 456") works too: take the 6-digit code from it.
+    const digits = codeFrom(raw)
     setCode(digits)
     // Pasted or autofilled from the e-mail: go on without a click.
     if (digits.length === 6) void submitCode(digits)
+  }
+  const canPaste = typeof navigator !== 'undefined' && Boolean(navigator.clipboard?.readText)
+  const paste = async () => {
+    setError('')
+    try {
+      const digits = codeFrom(await navigator.clipboard.readText())
+      if (digits.length === 6) onCode(digits)
+      else { setError('A vágólapon nincs 6 számjegyű kód.'); input.current?.focus() }
+    } catch { input.current?.focus() }
   }
   const submit = (event: FormEvent) => { event.preventDefault(); void submitCode(code) }
 
@@ -112,12 +129,13 @@ export function SecondFactorScreen({ challenge, onDone, onBack }: { challenge: S
           <p className="text-sm text-[#a8aeb2]">{sent ? <>Elküldtük a 6 számjegyes kódot ide: <span className="text-[#eef1f2]">{challenge.email}</span>. 10 percig érvényes.</> : <>Küldünk egy 6 számjegyes kódot ide: <span className="text-[#eef1f2]">{challenge.email}</span>.</>}</p>
           {sent ? <>
             <div className="vz-panel mt-4 flex items-center gap-2 p-1.5 transition focus-within:border-[#ff5c3580]">
-              <input ref={input} value={code} onChange={(event) => onCode(event.target.value)} autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} aria-label="Ellenőrző kód" placeholder="••••••" aria-invalid={Boolean(error)} aria-describedby={error ? 'code-error' : undefined}
+              <input ref={input} value={code} onChange={(event) => onCode(event.target.value)} autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" aria-label="Ellenőrző kód" placeholder="••••••" aria-invalid={Boolean(error)} aria-describedby={error ? 'code-error' : undefined}
                 className="h-11 min-w-0 flex-1 bg-transparent px-3 text-center font-mono text-[1.375rem] tracking-[0.45em] outline-none placeholder:text-[#4a5157] focus-visible:outline-none" />
               <button type="submit" disabled={code.length !== 6 || busy} aria-label="Belépés" className="vz-btn vz-btn-orange h-11 shrink-0 px-4 disabled:opacity-50 disabled:hover:translate-y-0">{busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}</button>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
               <button type="button" onClick={() => void send()} disabled={busy || cooldown > 0} className="text-[#9aa4aa] transition hover:text-[#ff5c35] disabled:opacity-50 disabled:hover:text-[#9aa4aa]">{cooldown > 0 ? `Új kód ${cooldown} mp múlva` : 'Új kód küldése'}</button>
+              {canPaste && <button type="button" onClick={() => void paste()} disabled={busy} className="flex items-center gap-1.5 text-[#9aa4aa] transition hover:text-[#ff5c35] disabled:opacity-50"><ClipboardPaste className="size-4" /> Beillesztés</button>}
               {hasPasskey && <button type="button" onClick={() => { setError(''); setMode('passkey') }} className="flex items-center gap-1.5 text-[#9aa4aa] transition hover:text-[#ff5c35]"><Fingerprint className="size-4" /> {label}</button>}
             </div>
           </> : <button type="button" onClick={() => void send()} disabled={busy} className="vz-btn vz-btn-orange mt-4 h-12 w-full justify-center gap-2 disabled:opacity-60">{busy ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />} Kód küldése</button>}
