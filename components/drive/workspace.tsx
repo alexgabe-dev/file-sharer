@@ -99,6 +99,17 @@ export function DriveWorkspace(props: Props) {
   }), [])
   const [toast, setToast] = useState<ToastState | null>(null)
   const [drawer, setDrawer] = useState(false)
+  // Open menu on a phone: the page behind it must not scroll (iOS scrolls it through the backdrop otherwise).
+  useEffect(() => {
+    if (!drawer) return
+    const root = document.documentElement
+    const previous = [root.style.overflow, document.body.style.overflow]
+    root.style.overflow = 'hidden'
+    document.body.style.overflow = 'hidden'
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setDrawer(false) }
+    window.addEventListener('keydown', onKey)
+    return () => { [root.style.overflow, document.body.style.overflow] = previous; window.removeEventListener('keydown', onKey) }
+  }, [drawer])
   const [dragOver, setDragOver] = useState(false)
   const [dropKey, setDropKey] = useState<string | null>(null)
   const [dialog, setDialog] = useState<Dialog>(null)
@@ -793,9 +804,9 @@ export function DriveWorkspace(props: Props) {
   return <div className="flex min-h-dvh bg-[#0c0e11] text-[#f1f1ec]">
     {/* Sidebar: fixed on desktop, drawer on mobile */}
     <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-[#ffffff0d] bg-[#0c0e11] lg:block">{sidebar}</aside>
-    {drawer && <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigáció">
+    {drawer && <div className="fixed inset-0 z-50 touch-none overscroll-none lg:hidden" role="dialog" aria-modal="true" aria-label="Navigáció">
       <button aria-label="Bezárás" onClick={() => setDrawer(false)} className="absolute inset-0 bg-black/60" />
-      <aside className="absolute inset-y-0 left-0 w-[min(18rem,85vw)] border-r border-[#ffffff12] bg-[#0c0e11] shadow-2xl">{sidebar}</aside>
+      <aside className="absolute inset-y-0 left-0 w-[min(18rem,85vw)] touch-pan-y overflow-y-auto overscroll-contain border-r border-[#ffffff12] bg-[#0c0e11] shadow-2xl">{sidebar}</aside>
     </div>}
 
     <main className="min-w-0 flex-1" data-details={details || undefined} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
