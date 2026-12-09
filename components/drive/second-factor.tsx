@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, ClipboardPaste, Fingerprint, Loader2, Mail, ShieldCheck } from 'lucide-react'
 import { startAuthentication, browserSupportsWebAuthn } from '@simplewebauthn/browser'
 import { ApiError, loginPasskeyOptions, sendLoginCode, verifyLoginCode, verifyLoginPasskey, type SecondFactorChallenge } from '@/lib/api/client'
-import { Logo } from './chrome'
+import { LineMotifs, Logo } from './chrome'
 
 function failure(error: unknown) {
   if (error instanceof ApiError) {
@@ -107,12 +107,13 @@ export function SecondFactorScreen({ challenge, onDone, onBack }: { challenge: S
   }
   const submit = (event: FormEvent) => { event.preventDefault(); void submitCode(code) }
 
-  return <main className="relative flex min-h-dvh flex-col bg-[#0c0e11] px-5 text-[#f1f1ec]">
-    <header className="flex h-20 items-center justify-between">
+  return <main className="relative isolate flex min-h-dvh flex-col overflow-hidden bg-[#0c0e11] px-5 text-[#f1f1ec]">
+    <LineMotifs />
+    <header className="relative z-10 flex h-20 items-center justify-between">
       <Logo />
       <button onClick={onBack} className="flex items-center gap-2 text-sm text-[#92969b] transition hover:text-[#ff5c35]"><ArrowLeft className="size-4" /> Vissza</button>
     </header>
-    <div className="flex flex-1 items-center justify-center pb-24">
+    <div className="relative z-10 flex flex-1 items-center justify-center pb-24">
       <div className="w-full max-w-[24rem]">
         <p className="vz-eyebrow flex items-center gap-2"><ShieldCheck className="size-3" />Második lépés</p>
         <h1 className="vz-title mt-4 text-[clamp(2.25rem,7vw,3.25rem)]">Igazold, hogy te vagy</h1>

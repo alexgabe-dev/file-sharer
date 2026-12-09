@@ -331,3 +331,20 @@ html.vz { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-
 @media (pointer: coarse) {
   html.vz :is(input, textarea, select):is(.text-xs, .text-sm, [class*='text-[0.'], [class*='text-[1'][class*='px]']) { font-size: 16px; }
 }
+
+/* Sign-in screens: the brand line motifs, drawn in once on load. */
+/* Width in the motif's own units, so ~1.5px on screen at each size (the drawings scale with the viewport). */
+html.vz .vz-motifs svg { --w: 2.2; }
+@media (min-width: 768px) { html.vz .vz-motifs svg { --w: 1.2; } }
+@media (min-width: 1280px) { html.vz .vz-motifs svg { --w: 0.85; } }
+html.vz .vz-motifs path { stroke: #ff5c35; stroke-width: var(--w); stroke-linecap: round; opacity: 0.55; stroke-dasharray: 1; stroke-dashoffset: 0; }
+html.vz .vz-motifs svg:first-child path:nth-child(2), html.vz .vz-motifs svg:last-child path:nth-child(2) { opacity: 0.35; }
+html.vz .vz-motifs svg:first-child path:nth-child(3) { opacity: 0.2; }
+@media (prefers-reduced-motion: no-preference) {
+  html.vz .vz-motifs path { animation: vz-draw 1.6s cubic-bezier(0.65, 0, 0.35, 1) both; }
+  html.vz .vz-motifs path:nth-child(2) { animation-delay: 0.12s; }
+  html.vz .vz-motifs path:nth-child(3) { animation-delay: 0.24s; }
+  html.vz .vz-motifs svg:last-child path { animation-delay: 0.3s; }
+  html.vz .vz-motifs svg:last-child path:nth-child(2) { animation-delay: 0.42s; }
+}
+@keyframes vz-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
