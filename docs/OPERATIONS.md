@@ -2,14 +2,41 @@
 
 Practical runbook for running the Fastify backend on a single Ubuntu VPS behind nginx. The frontend runs on Vercel and calls this API directly over HTTPS.
 
+## Quick reference (production VPS)
+
+| What | Value |
+| --- | --- |
+| Code | `/opt/file-sharer` (git checkout of `main`) |
+| systemd service | `file-sharer` (runs as user `file-sharer`) |
+| Listens on | `127.0.0.1:7878` (nginx → `api.tarhely.vizitor.hu`) |
+| Config | `/opt/file-sharer/backend/.env` (readable with `sudo`) |
+| Database | `/var/lib/file-sharer/database/shared-files.db` |
+| Files | `/var/lib/file-sharer/storage` |
+| Backups | `/var/backups/file-sharer` |
+| Frontend | Vercel → `tarhely.vizitor.hu` (legacy: `barnus.vizitor.hu`) |
+
+Update after a push to `main` (run as your login user from `/opt/file-sharer`):
+
+```bash
+cd /opt/file-sharer && git checkout -- package-lock.json && git pull && npm ci && npm run backend:build && sudo systemctl restart file-sharer
+```
+
+Then check it (expects `"status":"ready"`; give it a few seconds after the restart):
+
+```bash
+curl -s http://127.0.0.1:7878/health/ready; echo
+```
+
+If it is not ready: `sudo systemctl status file-sharer --no-pager` and `sudo journalctl -u file-sharer -n 50 --no-pager`.
+
 ## Service user
 
 Create a dedicated non-root user that owns only the application, database, storage, and backup directories.
 
 ```bash
-sudo useradd --system --home /opt/shared-files --shell /usr/sbin/nologin shared-files
-sudo mkdir -p /opt/shared-files /var/lib/shared-files/database /var/lib/shared-files/storage /var/lib/shared-files/backups
-sudo chown -R shared-files:shared-files /opt/shared-files /var/lib/shared-files
+sudo useradd --system --home /opt/file-sharer --shell /usr/sbin/nologin file-sharer
+sudo mkdir -p /opt/file-sharer /var/lib/file-sharer/database /var/lib/file-sharer/storage /var/backups/file-sharer
+sudo chown -R file-sharer:file-sharer /opt/file-sharer /var/lib/file-sharer
 ```
 
 The backend never runs as root, binds only to `127.0.0.1`, and is reached only through nginx. FFmpeg/Sharp run under the same service user.
@@ -17,14 +44,14 @@ The backend never runs as root, binds only to `127.0.0.1`, and is reached only t
 ## Storage layout
 
 ```
-/var/lib/shared-files/
+/var/lib/file-sharer/
   database/shared-files.db      # SQLite (+ -wal/-shm)
   storage/
     objects/                    # original file binaries
     thumbs/                     # generated WebP thumbnails/posters
     upload-sessions/            # in-progress chunk data (not backed up)
     tmp/                        # transient assembly/write temp files
-  backups/                      # created by backend:backup
+/var/backups/file-sharer/       # created by backend:backup
 ```
 
 ## Environment
@@ -32,20 +59,20 @@ The backend never runs as root, binds only to `127.0.0.1`, and is reached only t
 Copy `backend/.env.example` to `backend/.env` and set production values:
 
 ```ini
-PORT=3001
-DATABASE_PATH=/var/lib/shared-files/database/shared-files.db
-FILE_STORAGE_ROOT=/var/lib/shared-files/storage
-FRONTEND_ORIGIN=https://barnus.vizitor.hu
-PUBLIC_API_BASE_URL=https://api.barnus.vizitor.hu
-LOG_LEVEL=info
+PORT=7878
+DATABASE_PATH=/var/lib/file-sharer/database/shared-files.db
+FILE_STORAGE_ROOT=/var/lib/file-sharer/storage
+FRONTEND_ORIGIN=https://tarhely.vizitor.hu,https://barnus.vizitor.hu
+PUBLIC_API_BASE_URL=https://api.tarhely.vizitor.hu
+LOG_LEVEL=info                  # requests are not logged; only warnings/errors and lifecycle events
 SHUTDOWN_GRACE_PERIOD_MS=15000
 MIN_FREE_DISK_BYTES=1073741824
-BACKUP_ROOT=/var/lib/shared-files/backups
+BACKUP_ROOT=/var/backups/file-sharer
 BACKUP_RETENTION_DAYS=7
 ACCESS_PASSWORD_HASH=           # bcrypt hash of the shared password (required in production)
 SESSION_TTL_DAYS=30
 SESSION_COOKIE_NAME=barnus_session
-SESSION_COOKIE_DOMAIN=.barnus.vizitor.hu
+SESSION_COOKIE_DOMAIN=.tarhely.vizitor.hu,.barnus.vizitor.hu
 AUTH_RATE_LIMIT_MAX=5
 AUTH_RATE_LIMIT_WINDOW_MS=60000
 ```
@@ -55,13 +82,13 @@ AUTH_RATE_LIMIT_WINDOW_MS=60000
 ## systemd
 
 ```bash
-sudo cp docs/shared-files.service.example /etc/systemd/system/shared-files.service
+sudo cp docs/file-sharer.service.example /etc/systemd/system/file-sharer.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now shared-files
-sudo systemctl status shared-files
+sudo systemctl enable --now file-sharer
+sudo systemctl status file-sharer
 ```
 
-Logs: `journalctl -u shared-files -f`. Backend request logs are structured JSON (pino) with redacted share tokens and an `X-Request-Id`.
+Logs: `journalctl -u file-sharer -f`. Logs are structured JSON (pino). Requests are not logged one by one (bot scans would drown everything else); server errors (5xx) are, with the request id, method, redacted URL and the stack trace.
 
 ## Health checks
 
@@ -69,29 +96,33 @@ Logs: `journalctl -u shared-files -f`. Backend request logs are structured JSON 
 - `GET /health/ready` — SQLite reachable + storage writable; returns 503 otherwise.
 
 ```bash
-curl -s http://127.0.0.1:3001/health/live
-curl -s http://127.0.0.1:3001/health/ready
+curl -s http://127.0.0.1:7878/health/live
+curl -s http://127.0.0.1:7878/health/ready
 ```
 
 ## Deployment sequence
 
-```bash
-# 1. back up
-sudo -u shared-files npm run backend:backup
+The quick-reference command above is the normal update. Spelled out, with an optional backup first:
 
-# 2. deploy code
-git pull            # or copy the artifact
+```bash
+cd /opt/file-sharer
+
+# 1. back up (optional, recommended before releases with migrations)
+sudo -u file-sharer npm run backend:backup
+
+# 2. deploy code (as your login user; package-lock.json is reset so the pull never conflicts)
+git checkout -- package-lock.json
+git pull
 npm ci
 
-# 3. build + run migrations (idempotent)
+# 3. build
 npm run backend:build
-npm run backend:migrate
 
-# 4. restart
-sudo systemctl restart shared-files
+# 4. restart: migrations run automatically on startup
+sudo systemctl restart file-sharer
 
 # 5. health check
-curl -s http://127.0.0.1:3001/health/ready
+curl -s http://127.0.0.1:7878/health/ready
 ```
 
 Migrations are forward-only and recorded in `schema_migrations`; startup also runs them idempotently and fails fast on malformed state. `backend:migrate` also backfills file slugs for pre-existing files (idempotent), so `/f/:slug` links work immediately after upgrading. The frontend deploys independently on Vercel.
@@ -107,7 +138,7 @@ Before creating a new upload session the backend checks free space against `MIN_
 ## Local status
 
 ```bash
-sudo -u shared-files npm run backend:status
+sudo -u file-sharer npm run backend:status
 ```
 
 Reports DB reachability + migration version, storage writability + free space, FFmpeg/ffprobe availability, and active job/session counts (admin CLI only, not a public endpoint).
@@ -115,15 +146,15 @@ Reports DB reachability + migration version, storage writability + free space, F
 ## Reconciliation
 
 ```bash
-sudo -u shared-files npm run backend:reconcile           # report drift
-sudo -u shared-files npm run backend:reconcile -- --repair  # safe repairs only
+sudo -u file-sharer npm run backend:reconcile           # report drift
+sudo -u file-sharer npm run backend:reconcile -- --repair  # safe repairs only
 ```
 
 Never run with `--repair` without first reviewing the report. It never deletes original user files. Expired/revoked access sessions are swept both by an in-process interval and by `backend:reconcile --repair`.
 
 ## Vercel frontend
 
-Set `NEXT_PUBLIC_API_BASE_URL=https://api.barnus.vizitor.hu` in Vercel, plus `NEXT_PUBLIC_SPACE_TOKEN` to the single private space's public token (this routes the root `/` to that space; it is a routing identifier, not a secret — access is gated by the session cookie). There is no localhost fallback in production; the frontend uploads and streams directly to the API origin, never through Vercel. `next.config.mjs` keeps images unoptimized so the API serves media directly, and emits `Referrer-Policy: strict-origin-when-cross-origin` + `X-Content-Type-Options: nosniff`. The layout also sets `robots: noindex` so private `/f/*` links never reach search engines.
+Set `NEXT_PUBLIC_API_BASE_URL=https://api.tarhely.vizitor.hu` and `NEXT_PUBLIC_APP_MODE=drive` in Vercel (the legacy single-space `barnus.vizitor.hu` project uses `NEXT_PUBLIC_SPACE_TOKEN` instead: a routing identifier, not a secret — access is gated by the session cookie). There is no localhost fallback in production; the frontend uploads and streams directly to the API origin, never through Vercel. `next.config.mjs` keeps images unoptimized so the API serves media directly, and emits `Referrer-Policy: strict-origin-when-cross-origin` + `X-Content-Type-Options: nosniff`. The layout also sets `robots: noindex` so private `/f/*` links never reach search engines.
 
 ## Rollback
 

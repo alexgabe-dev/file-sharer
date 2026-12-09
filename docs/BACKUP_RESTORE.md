@@ -5,7 +5,7 @@ SQLite and the media filesystem form one logical dataset: every `files` row refe
 ## Backup
 
 ```bash
-sudo -u shared-files npm run backend:backup
+sudo -u file-sharer npm run backend:backup
 ```
 
 Writes to `BACKUP_ROOT/<timestamp>/`:
@@ -29,23 +29,23 @@ Schedule with a systemd timer or cron, e.g. nightly. For real disaster recovery,
 Restore is explicit, offline, and destructive. Stop the backend first.
 
 ```bash
-sudo systemctl stop shared-files
+sudo systemctl stop file-sharer
 
 # 1. back up the current (possibly broken) state
-sudo -u shared-files npm run backend:backup
+sudo -u file-sharer npm run backend:backup
 
 # 2. validate and restore
-sudo -u shared-files npm run backend:restore -- /var/lib/shared-files/backups/<timestamp> --force
+sudo -u file-sharer npm run backend:restore -- /var/backups/file-sharer/<timestamp> --force
 
 # 3. fix ownership if needed
-sudo chown -R shared-files:shared-files /var/lib/shared-files
+sudo chown -R file-sharer:file-sharer /var/lib/file-sharer
 
 # 4. reconcile and start
-sudo -u shared-files npm run backend:reconcile
-sudo systemctl start shared-files
+sudo -u file-sharer npm run backend:reconcile
+sudo systemctl start file-sharer
 
 # 5. verify
-curl -s http://127.0.0.1:3001/health/ready
+curl -s http://127.0.0.1:7878/health/ready
 # then open the frontend and confirm gallery + file delivery + video playback
 ```
 

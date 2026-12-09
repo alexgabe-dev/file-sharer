@@ -1,7 +1,7 @@
 'use client'
 
 import { Dialog } from '@base-ui/react/dialog'
-import { AlertTriangle, Check, ChevronRight, Copy, HardDrive, Inbox, Link2, Loader2, Lock, Trash2, Unlock } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Copy, HardDrive, Inbox, Link2, Loader2, Lock, LockOpen, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Folder } from '@/lib/files/types'
 import { FolderGlyph } from './file-icon'
@@ -126,7 +126,7 @@ export function MoveDialog({ open, onOpenChange, folders, movingFolderIds, sourc
         const active = item.token === place
         const isLocked = item.locked && !opened.has(item.token)
         return <button key={item.token} role="tab" aria-selected={active} onClick={() => choose(item.token)} className={`inline-flex h-9 items-center gap-2 rounded-[6px] border px-3 text-sm transition ${active ? 'border-[#ff5c35] bg-[#ff5c3514] text-[#f1f1ec]' : 'border-border text-muted-foreground hover:border-[#ffffff2e] hover:text-foreground'}`}>
-          {item.kind === 'drive' ? <HardDrive className="size-4" /> : isLocked ? <Lock className="size-4" /> : <Unlock className="size-4" />}{placeLabel(item)}{item.token === currentToken && <span className="text-xs text-muted-foreground">· itt vagy</span>}
+          {item.kind === 'drive' ? <HardDrive className="size-4" /> : isLocked ? <Lock className="size-4 text-[#6b747b]" /> : <LockOpen className="size-4 text-[#ff5c35]" />}{placeLabel(item)}{item.token === currentToken && <span className="text-xs text-muted-foreground">· itt vagy</span>}
         </button>
       })}
     </div>}

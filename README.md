@@ -1,4 +1,6 @@
-# Shared Files
+# vizitor tárhely (file-sharer)
+
+Production quick reference (service name, port 7878, paths, update command): see the top of `docs/OPERATIONS.md`.
 
 The Next.js frontend is deployed to Vercel and calls the independent Fastify API on the Ubuntu VPS over HTTPS. Large uploads stream directly from the browser to the API; they are never proxied through Vercel. Configure `.env.local` from `.env.example`, backend environment from `backend/.env.example`, then run `npm run dev` and `npm run backend:dev` separately.
 
@@ -10,4 +12,4 @@ With `NEXT_PUBLIC_APP_MODE=drive` the same frontend becomes the vizitor tárhely
 
 Scripts: `npm run typecheck`, `npm run lint`, `npm run test` (frontend + backend suites), `npm run build`, `npm run backend:build`, and the operational CLIs `backend:migrate`, `backend:status`, `backend:backup`, `backend:restore`, `backend:reconcile`.
 
-See `docs/ARCHITECTURE.md` for the API and lifecycle; `docs/DEPLOYMENT.md` for Ubuntu/FFmpeg setup; `docs/OPERATIONS.md` for the production runbook (service user, systemd, health checks, logs, deployment, rollback); `docs/BACKUP_RESTORE.md` for backup/restore; `docs/shared-files.service.example` for the systemd unit; and `docs/nginx.conf.example` for the reverse proxy. A CI workflow lives at `.github/workflows/ci.yml`.
+See `docs/ARCHITECTURE.md` for the API and lifecycle; `docs/DEPLOYMENT.md` for Ubuntu/FFmpeg setup; `docs/OPERATIONS.md` for the production runbook (service user, systemd, health checks, logs, deployment, rollback); `docs/BACKUP_RESTORE.md` for backup/restore; `docs/file-sharer.service.example` for the systemd unit; and `docs/nginx.conf.example` for the reverse proxy. A CI workflow lives at `.github/workflows/ci.yml`.
