@@ -21,7 +21,11 @@ test('range parser handles valid, suffix, and invalid ranges', () => {
 test('storage rejects traversal and disposition removes header controls', () => {
   const root = mkdtempSync(join(tmpdir(), 'shared-files-')); const storage = new FileStorage(root)
   assert.throws(() => storage.resolveInternalPath('../secret'), /Invalid storage key/)
-  assert.equal(contentDisposition('bad\r\nname.jpg', true), 'inline; filename="bad__name.jpg"')
+  assert.equal(contentDisposition('bad\r\nname.jpg', true), `inline; filename="bad__name.jpg"; filename*=UTF-8''bad__name.jpg`)
+  const hungarian = contentDisposition('Ligetfalu - megbízási szerződés (v2).pdf', false)
+  assert.equal(hungarian, `attachment; filename="Ligetfalu - megbizasi szerzodes (v2).pdf"; filename*=UTF-8''Ligetfalu%20-%20megb%C3%ADz%C3%A1si%20szerz%C5%91d%C3%A9s%20%28v2%29.pdf`)
+  assert.ok(/^[\x20-\x7e]*$/.test(hungarian))
+  assert.match(contentDisposition('árvíztűrő 名前.txt', false), /filename="arvizturo __.txt"/)
   assert.equal(canPreviewInline('image/svg+xml'), false)
 })
 
