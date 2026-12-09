@@ -324,3 +324,10 @@ html.vz .vz-panel:focus-within > input:focus-visible { outline: none; }
 .vz-signout-badge { animation: vz-badge-in 360ms cubic-bezier(.2,.9,.3,1.3) both }
 .vz-signout-all:hover .vz-signout-badge { animation: vz-badge-nudge 600ms ease-in-out infinite }
 @media (prefers-reduced-motion: reduce) { .vz-signout-badge, .vz-signout-all:hover .vz-signout-badge { animation: none } }
+
+/* iPhone (also from the home screen): no zoom on a quick double tap, and no zoom when a field gets focus
+   (iOS zooms into inputs under 16px and stays there). Pinch-to-zoom still works. */
+html.vz { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+@media (pointer: coarse) {
+  html.vz :is(input, textarea, select):is(.text-xs, .text-sm, [class*='text-[0.'], [class*='text-[1'][class*='px]']) { font-size: 16px; }
+}
