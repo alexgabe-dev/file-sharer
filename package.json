@@ -27,7 +27,7 @@
     "@fastify/cors": "^11.3.0",
     "@fastify/multipart": "^10.1.1",
     "@vercel/analytics": "1.6.1",
-    "archiver": "^6.0.2",
+    "archiver": "^7.0.1",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^13.0.3",
     "class-variance-authority": "^0.7.1",
@@ -36,8 +36,8 @@
     "dotenv": "^17.4.2",
     "fastify": "^5.12.3",
     "lucide-react": "^1.16.0",
-    "next": "16.3.3",
-    "pdfjs-dist": "^5.7.284",
+    "next": "16.5.1",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19",
     "react-dom": "^19",
     "shadcn": "^4.11.0",
@@ -60,5 +60,10 @@
     "tsx": "^4.23.13",
     "typescript": "5.7.3",
     "typescript-eslint": "^8.69.0"
+  },
+  "overrides": {
+    "archiver-utils": {
+      "glob": "^14.0.9"
+    }
   }
 }
