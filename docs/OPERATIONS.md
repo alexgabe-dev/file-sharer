@@ -75,6 +75,8 @@ SESSION_COOKIE_NAME=barnus_session
 SESSION_COOKIE_DOMAIN=.tarhely.vizitor.hu,.barnus.vizitor.hu
 AUTH_RATE_LIMIT_MAX=5
 AUTH_RATE_LIMIT_WINDOW_MS=60000
+MCP_ENABLED=false               # AI connector at <api>/mcp (see docs/MCP.md)
+MCP_PUBLIC_URL=https://api.tarhely.vizitor.hu
 ```
 
 `FRONTEND_ORIGIN` is the exact Vercel production origin (comma-separated for previews if needed). Never use a wildcard. Generate `ACCESS_PASSWORD_HASH` with `node -e "console.log(require('bcryptjs').hashSync(process.argv[1], 12))" 'your-password'`.
