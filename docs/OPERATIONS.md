@@ -88,6 +88,10 @@ The owner login asks for a second step once e-mail is configured (`RESEND_API_KE
 
 `FRONTEND_ORIGIN` is the exact Vercel production origin (comma-separated for previews if needed). Never use a wildcard. Generate `ACCESS_PASSWORD_HASH` with `node -e "console.log(require('bcryptjs').hashSync(process.argv[1], 12))" 'your-password'`.
 
+### Content search
+
+The drive search also looks inside PDF, Word (.docx) and text files. A background worker reads each file once after upload and stores its text in an SQLite full-text index (`file_text`, migration 013); searching never reads files. After the upgrade that adds it, the existing files are indexed on the first start; this runs in the background, one file at a time, so the API stays responsive. Scanned PDFs without a text layer cannot be searched (no OCR). Large files are capped (60 MB documents, 8 MB text files, 400 000 characters each).
+
 ## systemd
 
 ```bash

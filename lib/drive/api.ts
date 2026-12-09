@@ -19,6 +19,8 @@ export const createVault = (name: string, password: string) => apiJson<{ space: 
 export const updateVault = (token: string, changes: { name?: string; password?: string }) => apiJson<{ space: SpaceSummary }>(space(token), { method: 'PATCH', body: changes })
 export const deleteVault = (token: string) => apiDelete<{ deleted: boolean }>(space(token))
 export const getUsage = (token: string) => apiGet<Usage>(`${space(token)}/usage`)
+/** Files whose name or content (PDF, Word, text) has every word; snippets mark matches with \u0002 … \u0003. */
+export const searchContent = (token: string, query: string) => apiGet<{ results: Array<{ fileId: string; snippet: string | null }> }>(`${space(token)}/search?q=${encodeURIComponent(query)}`)
 
 export const listFolders = (token: string) => apiGet<ApiFolder[]>(`${space(token)}/folders`)
 /** Find-or-create a whole folder tree in one request: path ("a/b/c") → folder id. */

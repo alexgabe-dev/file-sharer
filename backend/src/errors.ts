@@ -10,6 +10,7 @@ export type ApiErrorCode =
   | 'INVALID_FILENAME'
   | 'INVALID_FILE_TYPE'
   | 'INVALID_REQUEST'
+  | 'INVALID_QUERY'
   | 'FILE_REQUIRED'
   | 'FILE_EMPTY'
   | 'FILE_TOO_LARGE'
