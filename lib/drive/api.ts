@@ -93,3 +93,12 @@ export const listActivity = (before?: number) => apiGet<{ entries: ActivityEntry
 export const listSessions = () => apiGet<SessionInfo[]>('/api/v1/eszkozok')
 export const revokeSession = (id: string) => apiDelete<{ revoked: boolean }>(`/api/v1/eszkozok/${encodeURIComponent(id)}`)
 export const revokeOtherSessions = () => apiJson<{ revoked: number }>('/api/v1/eszkozok/tobbi-kijelentkeztetese', { body: {} })
+
+// ---- Passkeys (owner) -----------------------------------------------------------------
+export type PasskeyInfo = { id: string; name: string; synced: boolean; createdAt: string; lastUsedAt: string | null }
+export type SecurityState = { twoFactor: boolean; email: string | null; passkeys: PasskeyInfo[]; rpId: string }
+export const getSecurity = () => apiGet<SecurityState>('/api/v1/passkeys')
+export const passkeyRegistrationOptions = () => apiJson<unknown>('/api/v1/passkeys/options', { body: {} })
+export const addPasskey = (response: unknown, name: string) => apiJson<SecurityState & { passkey: PasskeyInfo }>('/api/v1/passkeys', { body: { response, name } })
+export const renamePasskey = (id: string, name: string) => apiJson<SecurityState>(`/api/v1/passkeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name } })
+export const removePasskey = (id: string) => apiDelete<SecurityState>(`/api/v1/passkeys/${encodeURIComponent(id)}`)

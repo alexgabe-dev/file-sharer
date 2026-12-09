@@ -32,6 +32,7 @@ import { registerShareRoutes } from './shares/routes'
 import { registerRequestRoutes } from './uploads/requests'
 import { actorOf, deviceLabel, logActivity } from './activity'
 import { resendSender, runDigest } from './notify'
+import { createTwoFactor } from './auth/two-factor'
 import { lockSpace, ownerConfigured, spaceAccess, unlockSpace, type AccessSession } from './auth/access'
 import { registerOAuth } from './mcp/oauth'
 import { registerMcpRoutes } from './mcp/server'
@@ -140,7 +141,8 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   const ownerVerifier = createPasswordVerifier({ hash: settings.ownerPasswordHash, plaintext: settings.ownerPassword })
   const authRateLimit = createRateLimiter(settings.authRateLimitMax, settings.authRateLimitWindowMs)
   const CSRF_COOKIE = 'barnus_csrf'
-  const PUBLIC_PATHS = new Set(['/health/live', '/health/ready', '/robots.txt', '/api/v1/auth/login', '/api/v1/auth/session', '/api/v1/auth/logout'])
+  const PUBLIC_PATHS = new Set(['/health/live', '/health/ready', '/robots.txt', '/api/v1/auth/login', '/api/v1/auth/session', '/api/v1/auth/logout',
+    '/api/v1/auth/2fa/email/send', '/api/v1/auth/2fa/email', '/api/v1/auth/2fa/passkey/options', '/api/v1/auth/2fa/passkey'])
   const PUBLIC_PREFIX = '/api/v1/public/'
   const pathOf = (request: FastifyRequest) => request.url.split('?')[0]
   // The AI connector authenticates with OAuth bearer tokens, not the session cookie.
@@ -164,9 +166,21 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     return { id: row.id, scope: row.scope, lastSeenAt: row.last_seen_at }
   }
 
+  // ---- Second sign-in step for the owner: passkey or e-mailed code ----
+  const appOrigin = (settings.publicAppUrl || settings.frontendOrigins.find((origin) => origin.includes('tarhely')) || settings.frontendOrigins[0] || '').replace(/\/$/, '')
+  const hostOf = (origin: string) => { try { return new URL(origin).hostname } catch { return '' } }
+  const rpId = settings.webauthnRpId || hostOf(appOrigin) || 'localhost'
+  // The ceremony runs on the app (and, for the AI approval page, on the API): origins under the passkey domain.
+  const webauthnOrigins = [...settings.frontendOrigins, settings.mcpPublicUrl].filter((origin) => origin && (hostOf(origin) === rpId || hostOf(origin).endsWith(`.${rpId}`))).map((origin) => new URL(origin).origin)
+  const twoFactor = createTwoFactor({
+    db, enabled: settings.twoFactorEnabled, ownerEmail: settings.ownerEmail, rpId, origins: webauthnOrigins,
+    sendMail: settings.resendApiKey && settings.ownerEmail ? resendSender(settings.resendApiKey, settings.resendFromEmail, settings.ownerEmail) : null,
+  })
+  const twoFactorLimit = createRateLimiter(Math.max(20, settings.authRateLimitMax), settings.authRateLimitWindowMs)
+
   // ---- AI connector (MCP) with its OAuth server; off unless MCP_ENABLED=true ----
   const mcp = settings.mcpEnabled ? registerOAuth(app, {
-    db, settings, ownerVerifier, rateLimitAuth: authRateLimit,
+    db, settings, ownerVerifier, rateLimitAuth: authRateLimit, twoFactor,
     checkVaultPassword: (vault, password) => (vault.password_hash ? bcrypt.compare(password, vault.password_hash) : passwordVerifier.verify(password)),
   }) : null
   if (mcp) {
@@ -299,6 +313,15 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     const [owner, legacy] = await Promise.all([ownerVerifier.verify(password), passwordVerifier.verify(password)])
     if (!owner && !legacy) { logActivity(db, { actor: 'anonymous' }, { action: 'login_failed' }, request.ip); throw new ApiError(401, 'INVALID_PASSWORD', 'Invalid password.') }
     const scope = owner ? 'owner' : 'legacy'
+    // The owner password alone opens nothing once a second factor exists: it yields a ticket.
+    if (scope === 'owner' && twoFactor.required()) {
+      const challenge = await twoFactor.start('login', null, { ip: request.ip, userAgent: request.headers['user-agent'] })
+      return { authenticated: false, secondFactor: challenge }
+    }
+    return openSession(request, reply, scope)
+  })
+
+  function openSession(request: FastifyRequest, reply: FastifyReply, scope: 'owner' | 'legacy', detail?: string) {
     // Rotate: a new login always replaces any session this browser already had.
     const previous = request.cookies[settings.sessionCookieName] as string | undefined
     if (previous) revokeSession(db, hashToken(previous), new Date().toISOString())
@@ -306,11 +329,66 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     const now = new Date().toISOString()
     const expiresAt = new Date(Date.now() + settings.sessionTtlDays * 86400000).toISOString()
     const sessionId = createSession(db, hashToken(token), expiresAt, now, scope, { userAgent: request.headers['user-agent'], ip: request.ip })
-    logActivity(db, { actor: scope === 'owner' ? 'owner' : 'member', sessionId }, { action: 'login' }, request.ip)
+    logActivity(db, { actor: scope === 'owner' ? 'owner' : 'member', sessionId }, { action: 'login', detail: detail ?? null }, request.ip)
     const csrf = newCsrfToken()
     reply.setCookie(settings.sessionCookieName, token, cookieOptions(request))
     reply.setCookie(CSRF_COOKIE, csrf, { ...cookieOptions(request), httpOnly: false })
     return { authenticated: true, role: roleOf(scope) }
+  }
+
+  // Second step. Each check is limited per IP on top of the per-ticket limits.
+  const secondStep = (request: FastifyRequest) => {
+    if (!twoFactorLimit(request)) throw new ApiError(429, 'RATE_LIMITED', 'Too many attempts. Please try again shortly.')
+    return (request.body ?? {}) as { ticket?: unknown; code?: unknown; response?: unknown }
+  }
+  const secondFactorFailed = (request: FastifyRequest) => logActivity(db, { actor: 'anonymous' }, { action: 'second_factor_failed' }, request.ip)
+  app.post('/api/v1/auth/2fa/email/send', async (request) => {
+    const body = secondStep(request)
+    return twoFactor.resendEmail(body.ticket, 'login')
+  })
+  app.post('/api/v1/auth/2fa/email', async (request, reply) => {
+    const body = secondStep(request)
+    try { twoFactor.verifyEmail(body.ticket, body.code, 'login') } catch (error) { if (error instanceof ApiError && error.code === 'INVALID_CODE') secondFactorFailed(request); throw error }
+    return openSession(request, reply, 'owner', '2fa:email')
+  })
+  app.post('/api/v1/auth/2fa/passkey/options', async (request) => {
+    const body = secondStep(request)
+    return twoFactor.passkeyOptions(body.ticket, 'login')
+  })
+  app.post('/api/v1/auth/2fa/passkey', async (request, reply) => {
+    const body = secondStep(request)
+    try { await twoFactor.verifyPasskey(body.ticket, body.response, 'login') } catch (error) { if (error instanceof ApiError && error.code === 'PASSKEY_FAILED') secondFactorFailed(request); throw error }
+    return openSession(request, reply, 'owner', '2fa:passkey')
+  })
+
+  // ---- The owner's passkeys ----
+  const securityState = () => ({ twoFactor: twoFactor.required(), email: twoFactor.emailHint(), passkeys: twoFactor.list(), rpId })
+  app.get('/api/v1/passkeys', async (request, reply) => {
+    ownerOnly(request)
+    reply.header('Cache-Control', 'private, no-store')
+    return securityState()
+  })
+  app.post('/api/v1/passkeys/options', async (request) => {
+    ownerOnly(request)
+    return twoFactor.registrationOptions(request.accessSession?.id ?? '')
+  })
+  app.post('/api/v1/passkeys', async (request) => {
+    ownerOnly(request)
+    const body = (request.body ?? {}) as { response?: unknown; name?: unknown }
+    const passkey = await twoFactor.register(request.accessSession?.id ?? '', body.response, body.name)
+    logActivity(db, actorOf(request), { action: 'passkey_add', target: passkey.name }, request.ip)
+    return { passkey, ...securityState() }
+  })
+  app.patch('/api/v1/passkeys/:id', async (request) => {
+    ownerOnly(request)
+    twoFactor.rename((request.params as { id: string }).id, (request.body as { name?: unknown } | undefined)?.name)
+    return securityState()
+  })
+  app.delete('/api/v1/passkeys/:id', async (request) => {
+    ownerOnly(request)
+    const name = twoFactor.remove((request.params as { id: string }).id)
+    logActivity(db, actorOf(request), { action: 'passkey_remove', target: name }, request.ip)
+    return securityState()
   })
 
   app.post('/api/v1/auth/logout', async (request, reply) => {

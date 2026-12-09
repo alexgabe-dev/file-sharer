@@ -12,6 +12,8 @@ With `NEXT_PUBLIC_APP_MODE=drive` the same frontend becomes the vizitor tárhely
 
 AI connector: with `MCP_ENABLED=true` the API also serves an MCP server at `/mcp` (OAuth 2.1) that ChatGPT, Claude and Gemini can use to browse, read and organise the drive. See `docs/MCP.md`.
 
+Two-step sign-in: the owner login asks for a passkey (Touch ID / Face ID / Windows Hello) or a 6-digit e-mail code. See "Two-step sign-in" in `docs/OPERATIONS.md`.
+
 Scripts: `npm run typecheck`, `npm run lint`, `npm run test` (frontend + backend suites), `npm run build`, `npm run backend:build`, and the operational CLIs `backend:migrate`, `backend:status`, `backend:backup`, `backend:restore`, `backend:reconcile`.
 
 See `docs/ARCHITECTURE.md` for the API and lifecycle; `docs/DEPLOYMENT.md` for Ubuntu/FFmpeg setup; `docs/OPERATIONS.md` for the production runbook (service user, systemd, health checks, logs, deployment, rollback); `docs/BACKUP_RESTORE.md` for backup/restore; `docs/file-sharer.service.example` for the systemd unit; and `docs/nginx.conf.example` for the reverse proxy. A CI workflow lives at `.github/workflows/ci.yml`.

@@ -1,14 +1,15 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { authLogin, authLogout, authSession, type AuthRole } from '@/lib/api/client'
+import { authLogin, authLogout, authSession, type AuthRole, type SecondFactorChallenge } from '@/lib/api/client'
 
 type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated'
 
 type AuthState = {
   status: AuthStatus
   role: AuthRole
-  login: (password: string) => Promise<void>
+  /** Resolves with the second step when the password alone does not sign in. */
+  login: (password: string) => Promise<SecondFactorChallenge | null>
   logout: () => Promise<void>
   refresh: () => Promise<void>
 }
@@ -32,8 +33,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => { void refresh() }, [refresh])
 
   const login = useCallback(async (password: string) => {
-    await authLogin(password)
+    const result = await authLogin(password)
+    if (!result.authenticated && result.secondFactor) return result.secondFactor
     await refresh()
+    return null
   }, [refresh])
 
   const logout = useCallback(async () => {

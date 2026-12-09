@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Loader2, Lock } from 'lucide-react'
 import { useAuth } from '@/lib/auth/auth'
-import { ApiError } from '@/lib/api/client'
+import { ApiError, type SecondFactorChallenge } from '@/lib/api/client'
 import { listSpaces, lockSpace, unlockSpace, type SpaceSummary } from '@/lib/drive/api'
 import { Logo, type Section } from './chrome'
 import { DriveWorkspace, type Clipboard } from './workspace'
+import { SecondFactorScreen } from './second-factor'
 
 function loginError(error: unknown) {
   if (error instanceof ApiError) {
@@ -61,6 +62,7 @@ export function DriveRoot() {
   const [activeToken, setActiveToken] = useState<string | null>(readSpaceParam)
   const [failed, setFailed] = useState(false)
   const [clipboard, setClipboard] = useState<Clipboard>(null)
+  const [secondFactor, setSecondFactor] = useState<SecondFactorChallenge | null>(null)
 
   const loadSpaces = useCallback(async () => {
     try { setSpaces(await listSpaces()); setFailed(false) } catch { setFailed(true) }
@@ -82,7 +84,10 @@ export function DriveRoot() {
   }, [])
 
   if (auth.status === 'loading') return blank
-  if (auth.status === 'unauthenticated') return <PasswordScreen title="Tárhely" submitLabel="Belépés" onSubmit={auth.login} />
+  if (auth.status === 'unauthenticated') {
+    if (secondFactor) return <SecondFactorScreen challenge={secondFactor} onDone={async () => { await auth.refresh(); setSecondFactor(null) }} onBack={() => setSecondFactor(null)} />
+    return <PasswordScreen title="Tárhely" submitLabel="Belépés" onSubmit={async (password) => { const next = await auth.login(password); if (next) setSecondFactor(next) }} />
+  }
   if (failed) return <main className="flex min-h-dvh items-center justify-center bg-[#0c0e11] p-6 text-center text-[#f1f1ec]"><div><h1 className="vz-title text-4xl">A tárhely nem érhető el</h1><button onClick={() => void loadSpaces()} className="vz-btn vz-btn-orange mt-6">Újra</button></div></main>
   if (!spaces) return blank
 

@@ -57,6 +57,14 @@ export const config = {
   // Link in the e-mail; defaults to the first FRONTEND_ORIGIN.
   publicAppUrl: process.env.PUBLIC_APP_URL ?? '',
 
+  // Two-step owner sign-in: after the password, a passkey (Touch ID, Face ID, Windows Hello)
+  // or a 6-digit code e-mailed to OWNER_EMAIL (default: NOTIFY_EMAIL_TO). On as soon as either is
+  // available (e-mail configured or a passkey added); TWO_FACTOR=off is the emergency switch.
+  twoFactorEnabled: (process.env.TWO_FACTOR ?? 'on') !== 'off',
+  ownerEmail: process.env.OWNER_EMAIL ?? process.env.NOTIFY_EMAIL_TO ?? '',
+  // Passkeys are bound to this domain. Default: the host of PUBLIC_APP_URL or the tarhely origin.
+  webauthnRpId: process.env.WEBAUTHN_RP_ID ?? '',
+
   // AI connector (MCP + OAuth) at <api>/mcp. Off unless MCP_ENABLED=true.
   mcpEnabled: (process.env.MCP_ENABLED ?? 'false') === 'true',
   // The API's public origin, e.g. https://api.tarhely.vizitor.hu (default: taken from the request).

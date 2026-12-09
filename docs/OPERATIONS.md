@@ -77,7 +77,14 @@ AUTH_RATE_LIMIT_MAX=5
 AUTH_RATE_LIMIT_WINDOW_MS=60000
 MCP_ENABLED=false               # AI connector at <api>/mcp (see docs/MCP.md)
 MCP_PUBLIC_URL=https://api.tarhely.vizitor.hu
+TWO_FACTOR=on                   # owner second step: passkey or e-mail code ("off" = emergency switch)
+OWNER_EMAIL=                    # e-mail code recipient (default: NOTIFY_EMAIL_TO)
+WEBAUTHN_RP_ID=                 # default: hostname of the frontend origin (tarhely.vizitor.hu)
 ```
+
+### Two-step sign-in
+
+The owner login asks for a second step once e-mail is configured (`RESEND_API_KEY` + `OWNER_EMAIL`/`NOTIFY_EMAIL_TO`) or at least one passkey is registered: a passkey (Touch ID, Face ID, Windows Hello) or a 6-digit code sent by e-mail (valid 10 minutes, 5 attempts). Passkeys are added in Napló → „kétlépcsős belépés”. The MCP connector approval page asks for the same step. Existing sessions stay valid. If you get locked out, set `TWO_FACTOR=off` in `backend/.env` and `sudo systemctl restart file-sharer`; turn it back on afterwards.
 
 `FRONTEND_ORIGIN` is the exact Vercel production origin (comma-separated for previews if needed). Never use a wildcard. Generate `ACCESS_PASSWORD_HASH` with `node -e "console.log(require('bcryptjs').hashSync(process.argv[1], 12))" 'your-password'`.
 

@@ -16,7 +16,8 @@ export function PasswordGate() {
     setLoading(true)
     setError('')
     try {
-      await login(password)
+      // The owner's two-step sign-in lives on the drive app, not on this legacy page.
+      if (await login(password)) setError('Sign in as the owner on the storage app.')
     } catch {
       setError('Invalid password.')
     } finally {

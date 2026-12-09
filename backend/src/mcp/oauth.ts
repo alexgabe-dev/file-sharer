@@ -7,6 +7,8 @@ import { spaceAccess, unlockSpace } from '../auth/access'
 import type { PasswordVerifier } from '../auth/password'
 import { logActivity } from '../activity'
 import { SPACE_SELECT, type SpaceRow } from '../files/model'
+import { ApiError } from '../errors'
+import type { Challenge, TwoFactor } from '../auth/two-factor'
 
 /**
  * OAuth 2.1 authorization server for the AI connector (MCP), as the MCP authorization spec asks:
@@ -57,6 +59,8 @@ export type OAuthContext = {
   /** The password check of a protected folder (its own, or the legacy shared one). */
   checkVaultPassword: (space: SpaceRow, password: string) => Promise<boolean>
   rateLimitAuth: (request: FastifyRequest) => boolean
+  /** The owner's second sign-in step; the approval asks for it too, or it would be a way around it. */
+  twoFactor?: TwoFactor
 }
 
 export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
@@ -164,15 +168,75 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
       chosen.push(vault)
     }
     const scope: McpScope = body.access === 'read' ? 'read' : 'write'
+    const approval: Approval = { clientId: params.client.id, redirectUri: params.redirectUri, state: params.state, challenge: params.challenge, scope, vaultIds: chosen.map((vault) => vault.id) }
+    if (ctx.twoFactor?.required()) {
+      const challenge = await ctx.twoFactor.start('oauth', approval, { ip: request.ip, userAgent: request.headers['user-agent'] })
+      return sendSecondStep(reply, params, challenge)
+    }
+    return complete(request, reply, approval)
+  })
+
+  // ---- Second step of the approval: passkey or e-mailed code ---------------------------
+  type Approval = { clientId: string; redirectUri: string; state: string | null; challenge: string; scope: McpScope; vaultIds: string[] }
+
+  const sendSecondStep = (reply: FastifyReply, params: { client: Client; redirectUri: string }, challenge: Challenge, error?: string, status = 200) => {
+    // A script (and its nonce) only when there is a passkey button to run.
+    const nonce = challenge.methods.includes('passkey') ? randomBytes(16).toString('base64') : undefined
+    return sendPage(reply.code(status), secondStepPage(params, challenge, nonce ?? '', error), params.redirectUri, nonce)
+  }
+
+  const complete = (request: FastifyRequest, reply: FastifyReply, approval: Approval, how?: string) => {
+    const client = db.prepare('SELECT id, name, redirect_uris FROM oauth_clients WHERE id = ?').get(approval.clientId) as Client | undefined
+    if (!client) return sendPage(reply, errorPage('Ismeretlen alkalmazás. Kezdd újra a csatlakozást az MI-alkalmazásban.'))
     const now = Date.now()
-    const sessionId = createSession(db, hashToken(newToken()), iso(now + REFRESH_TTL_DAYS * 86400_000), iso(now), 'owner', { userAgent: `${MCP_AGENT_PREFIX}(${params.client.name})`, ip: request.ip })
-    for (const vault of chosen) unlockSpace(db, sessionId, vault.id)
+    const sessionId = createSession(db, hashToken(newToken()), iso(now + REFRESH_TTL_DAYS * 86400_000), iso(now), 'owner', { userAgent: `${MCP_AGENT_PREFIX}(${client.name})`, ip: request.ip })
+    for (const vaultId of approval.vaultIds) unlockSpace(db, sessionId, vaultId)
     const grantId = randomUUID()
-    db.prepare('INSERT INTO oauth_grants (id, client_id, session_id, scope, created_at) VALUES (?, ?, ?, ?, ?)').run(grantId, params.client.id, sessionId, scope, iso(now))
+    db.prepare('INSERT INTO oauth_grants (id, client_id, session_id, scope, created_at) VALUES (?, ?, ?, ?, ?)').run(grantId, client.id, sessionId, approval.scope, iso(now))
     const code = newToken()
-    db.prepare('INSERT INTO oauth_codes (code_hash, grant_id, redirect_uri, code_challenge, expires_at) VALUES (?, ?, ?, ?, ?)').run(hashToken(code), grantId, params.redirectUri, params.challenge, iso(now + CODE_TTL_MS))
-    logActivity(db, { actor: 'owner', sessionId }, { action: 'login', detail: scope === 'read' ? 'mcp:read' : 'mcp:write' }, request.ip)
-    return reply.redirect(withParams(params.redirectUri, { code, state: params.state, iss: baseUrlOf(request, settings) }))
+    db.prepare('INSERT INTO oauth_codes (code_hash, grant_id, redirect_uri, code_challenge, expires_at) VALUES (?, ?, ?, ?, ?)').run(hashToken(code), grantId, approval.redirectUri, approval.challenge, iso(now + CODE_TTL_MS))
+    logActivity(db, { actor: 'owner', sessionId }, { action: 'login', detail: `${approval.scope === 'read' ? 'mcp:read' : 'mcp:write'}${how ? ` ${how}` : ''}` }, request.ip)
+    return reply.redirect(withParams(approval.redirectUri, { code, state: approval.state, iss: baseUrlOf(request, settings) }))
+  }
+
+  /** WebAuthn options for the approval page's passkey button (same origin, JSON). */
+  app.post('/oauth/authorize/passkey-options', async (request) => {
+    if (!ctx.twoFactor || !ctx.rateLimitAuth(request)) throw new ApiError(429, 'RATE_LIMITED', 'Too many attempts.')
+    return ctx.twoFactor.passkeyOptions((request.body as { ticket?: unknown } | undefined)?.ticket, 'oauth')
+  })
+
+  app.post('/oauth/authorize/confirm', async (request, reply) => {
+    const twoFactor = ctx.twoFactor
+    const body = (request.body ?? {}) as Record<string, unknown>
+    const ticket = typeof body.ticket === 'string' ? body.ticket : ''
+    const back = (approvalOf: Approval | null, challenge: Challenge, message: string, status = 400) => {
+      const client = approvalOf ? db.prepare('SELECT id, name, redirect_uris FROM oauth_clients WHERE id = ?').get(approvalOf.clientId) as Client | undefined : undefined
+      if (!client || !approvalOf) return sendPage(reply.code(status), errorPage(message))
+      return sendSecondStep(reply, { client, redirectUri: approvalOf.redirectUri }, challenge, message, status)
+    }
+    if (!twoFactor) return sendPage(reply.code(400), errorPage('Kezdd újra a csatlakozást az MI-alkalmazásban.'))
+    const hint = twoFactor.peek<Approval>(ticket, 'oauth')
+    const challenge: Challenge = { ticket, methods: twoFactor.methods(), email: twoFactor.emailHint(), emailSent: false }
+    if (!ctx.rateLimitAuth(request)) return back(hint, challenge, 'Túl sok próbálkozás. Várj egy percet.', 429)
+    try {
+      if (body.action === 'send') {
+        await twoFactor.resendEmail(ticket, 'oauth')
+        return back(hint, { ...challenge, emailSent: true }, '', 200)
+      }
+      const approval = body.action === 'passkey'
+        ? await twoFactor.verifyPasskey<Approval>(ticket, safeJson(typeof body.credential === 'string' ? body.credential : ''), 'oauth')
+        : twoFactor.verifyEmail<Approval>(ticket, body.code, 'oauth')
+      return complete(request, reply, approval, body.action === 'passkey' ? '2fa:passkey' : '2fa:email')
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error
+      if (error.code === 'SECOND_FACTOR_EXPIRED') return sendPage(reply.code(400), errorPage('A megerősítés lejárt. Kezdd újra a csatlakozást az MI-alkalmazásban.'))
+      if (error.code === 'INVALID_CODE' || error.code === 'PASSKEY_FAILED') logActivity(db, { actor: 'anonymous' }, { action: 'second_factor_failed' }, request.ip)
+      const messages: Record<string, string> = {
+        INVALID_CODE: 'Hibás kód.', CODE_EXPIRED: 'A kód lejárt. Kérj újat.', PASSKEY_FAILED: 'A passkey nem fogadható el.',
+        RATE_LIMITED: 'Várj egy kicsit, mielőtt új kódot kérsz.', EMAIL_FAILED: 'A kódot nem sikerült elküldeni.',
+      }
+      return back(hint, challenge, messages[error.code] ?? 'Nem sikerült. Próbáld újra.')
+    }
   })
 
   // ---- Tokens ------------------------------------------------------------------------
@@ -268,11 +332,13 @@ function withParams(uri: string, params: Record<string, string | null>) {
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] as string)
 
-function sendPage(reply: FastifyReply, html: string, redirectUri?: string) {
+function sendPage(reply: FastifyReply, html: string, redirectUri?: string, nonce?: string) {
   // After approval the browser is redirected to the AI app: form-action must allow that origin.
   const target = redirectUri ? ` ${new URL(redirectUri).origin}` : ''
+  // The second-step page runs one inline script (the passkey button), allowed by its nonce.
+  const script = nonce ? `; script-src 'nonce-${nonce}'; connect-src 'self'` : ''
   return reply
-    .header('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${target}; frame-ancestors 'none'; base-uri 'none'`)
+    .header('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${target}; frame-ancestors 'none'; base-uri 'none'${script}`)
     .header('Cache-Control', 'no-store')
     .type('text/html; charset=utf-8')
     .send(html)
@@ -319,4 +385,51 @@ ${vaults.length ? `<fieldset><legend>Védett mappák (alapból nem látja őket)
 <div class="actions"><button type="submit" name="decision" value="deny" formnovalidate>Mégse</button><button type="submit" name="decision" value="allow" class="primary">Engedélyezés</button></div>
 <p class="muted" style="margin-top:16px">A kapcsolat a Napló oldalon, a bejelentkezett eszközök között látszik, és ott bármikor megszüntethető.</p>
 </form></main></body></html>`
+}
+
+function safeJson(value: string): never | null {
+  try { return JSON.parse(value) as never } catch { return null }
+}
+
+/** Runs the WebAuthn ceremony with the options from /oauth/authorize/passkey-options, then posts the result. */
+const PASSKEY_SCRIPT = `
+const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+const u64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+const button = document.getElementById('passkey'); const form = document.getElementById('passkey-form'); const status = document.getElementById('passkey-status');
+async function run() {
+  if (!window.PublicKeyCredential) { status.textContent = 'Ez a böngésző nem támogatja a passkeyt. Használd az e-mailes kódot.'; return; }
+  button.disabled = true; status.textContent = '';
+  try {
+    const res = await fetch('/oauth/authorize/passkey-options', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: form.ticket.value }) });
+    if (!res.ok) throw new Error('options');
+    const o = await res.json();
+    const cred = await navigator.credentials.get({ publicKey: { ...o, challenge: b64(o.challenge), allowCredentials: (o.allowCredentials || []).map((c) => ({ ...c, id: b64(c.id) })) } });
+    const r = cred.response;
+    form.credential.value = JSON.stringify({ id: cred.id, rawId: u64(cred.rawId), type: cred.type, clientExtensionResults: cred.getClientExtensionResults(), authenticatorAttachment: cred.authenticatorAttachment,
+      response: { clientDataJSON: u64(r.clientDataJSON), authenticatorData: u64(r.authenticatorData), signature: u64(r.signature), userHandle: r.userHandle ? u64(r.userHandle) : undefined } });
+    form.submit();
+  } catch (e) { button.disabled = false; status.textContent = 'A passkey-es megerősítés megszakadt. Próbáld újra, vagy használd az e-mailes kódot.'; }
+}
+button.addEventListener('click', run);`
+
+function secondStepPage(params: { client: Client; redirectUri: string }, challenge: Challenge, nonce: string, error?: string) {
+  const ticket = escapeHtml(challenge.ticket)
+  const hasPasskey = challenge.methods.includes('passkey')
+  const hasEmail = challenge.methods.includes('email')
+  const passkey = hasPasskey ? `<form id="passkey-form" method="post" action="/oauth/authorize/confirm"><input type="hidden" name="ticket" value="${ticket}"><input type="hidden" name="action" value="passkey"><input type="hidden" name="credential" value="">
+<div class="actions"><button type="button" id="passkey" class="primary">Megerősítés passkey-jel</button></div><p class="muted" id="passkey-status" role="status" style="margin-top:10px">Ujjlenyomat, arcfelismerés vagy a gép jelszava.</p></form>` : ''
+  const email = hasEmail ? `<form method="post" action="/oauth/authorize/confirm"><input type="hidden" name="ticket" value="${ticket}">
+<fieldset><legend>Kód e-mailben${challenge.email ? ` (${escapeHtml(challenge.email)})` : ''}</legend>
+${challenge.emailSent ? '<p class="muted">Elküldtük a 6 számjegyes kódot. 10 percig érvényes.</p>' : ''}
+<input class="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="123456"${hasPasskey ? '' : ' autofocus'}>
+<div class="actions"><button type="submit" name="action" value="send" formnovalidate>${challenge.emailSent ? 'Új kód' : 'Kód küldése'}</button><button type="submit" name="action" value="code" class="primary">Megerősítés</button></div>
+</fieldset></form>` : ''
+  return `<!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Megerősítés – vizitor tárhely</title><style>${STYLE}
+input.code{width:100%;margin-top:6px;padding:10px 12px;border-radius:8px;border:1px solid #ffffff1f;background:#0c0e11;color:#f1f1ec;font:600 1.5rem/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.4em;text-align:center}input.code:focus{outline:none;border-color:#ff5c35}
+.or{display:flex;align-items:center;gap:10px;color:#7d878e;font-size:.8125rem;margin:18px 0 0}.or:before,.or:after{content:'';flex:1;height:1px;background:#ffffff14}</style></head>
+<body><main><p class="brand">vizitor tárhely</p><h1>Második lépés</h1>
+<div class="who"><b>${escapeHtml(params.client.name)}</b> csatlakozását erősítsd meg.<br><span>A jelszó stimmelt; most igazold, hogy te vagy az.</span></div>
+${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ''}
+${passkey}${passkey && email ? '<p class="or">vagy</p>' : ''}${email}
+</main>${hasPasskey ? `<script nonce="${nonce}">${PASSKEY_SCRIPT}</script>` : ''}</body></html>`
 }
