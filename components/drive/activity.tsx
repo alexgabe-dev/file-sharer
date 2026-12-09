@@ -1,9 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, ArrowRightLeft, ChevronDown, FolderPlus, Inbox, KeyRound, Link2, Loader2, LogIn, LogOut, Monitor, MonitorSmartphone, Pencil, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, ChevronDown, Fingerprint, FolderPlus, Inbox, KeyRound, Link2, Loader2, LogIn, LogOut, Monitor, MonitorSmartphone, Pencil, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react'
 import { listActivity, listSessions, revokeOtherSessions, revokeSession, type ActivityEntry, type SessionInfo } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
+import { SecurityPanel } from './security'
 
 const time = new Intl.DateTimeFormat('hu-HU', { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('hu-HU', { month: 'long', day: 'numeric', weekday: 'long' })
@@ -35,7 +36,10 @@ const items = (count: number) => `${count.toLocaleString('hu-HU')} elem`
 function describe(entry: ActivityEntry): { title: string; note?: string; icon: typeof Upload; tone?: 'warn' } {
   const many = entry.count > 1
   switch (entry.action) {
-    case 'login': return { title: entry.actor === 'member' ? 'Bejelentkezés a közös jelszóval' : 'Bejelentkezés', icon: LogIn }
+    case 'login': return { title: entry.actor === 'member' ? 'Bejelentkezés a közös jelszóval' : 'Bejelentkezés', note: entry.detail?.includes('2fa:passkey') ? 'passkey-jel megerősítve' : entry.detail?.includes('2fa:email') ? 'e-mailes kóddal megerősítve' : undefined, icon: LogIn }
+    case 'second_factor_failed': return { title: `Sikertelen második lépés${many ? ` (${entry.count}×)` : ''}`, note: 'a jelszó stimmelt, a kód vagy a passkey nem', icon: AlertTriangle, tone: 'warn' }
+    case 'passkey_add': return { title: `Új passkey: ${quote(entry.target)}`, icon: Fingerprint }
+    case 'passkey_remove': return { title: `Passkey törölve: ${quote(entry.target)}`, icon: Fingerprint, tone: 'warn' }
     case 'login_failed': return { title: `Sikertelen bejelentkezés${many ? ` (${entry.count}×)` : ''}`, icon: AlertTriangle, tone: 'warn' }
     case 'logout': return { title: 'Kijelentkezés', icon: LogOut }
     case 'session_revoked': return { title: many ? `${entry.count} eszköz kijelentkeztetve` : 'Egy eszköz kijelentkeztetve', icon: LogOut }
@@ -105,6 +109,7 @@ export function ActivityView({ notify }: { notify: (message: string) => void }) 
 
   return <div className="mt-8 space-y-8">
     {error && <p role="alert" className="text-sm text-[#ff7a6b]">{error}</p>}
+    <SecurityPanel notify={notify} onChange={load} />
     <section className="vz-panel overflow-hidden" aria-labelledby="devices-title">
       <div className="vz-bar flex items-center gap-3 px-3.5 py-2.5">
         <h2 id="devices-title" className="vz-path flex-1 px-3 py-1">bejelentkezett eszközök</h2>
@@ -141,7 +146,7 @@ export function ActivityView({ notify }: { notify: (message: string) => void }) 
               <div className="min-w-0 flex-1">
                 <p className="text-sm leading-6 text-[#eef1f2] [overflow-wrap:anywhere]">{title}{where && <span className="text-[#7d878e]"> · {entry.space?.locked ? `zárt védett mappa (${where})` : where}</span>}</p>
                 {note && <p className="text-xs leading-5 text-[#9aa4aa] [overflow-wrap:anywhere]">{note}</p>}
-                <p className="text-xs leading-5 text-[#6b747b]">{actorLabel(entry)} · {entry.count > 1 && entry.startedAt !== entry.at ? `${time.format(new Date(entry.startedAt))}–${time.format(new Date(entry.at))}` : time.format(new Date(entry.at))}{entry.device ? ` · ${entry.device.browser}, ${entry.device.os}` : ''}{(entry.action === 'login' || entry.action === 'login_failed' || entry.actor === 'request') && entry.ip ? ` · ${entry.ip}` : ''}</p>
+                <p className="text-xs leading-5 text-[#6b747b]">{actorLabel(entry)} · {entry.count > 1 && entry.startedAt !== entry.at ? `${time.format(new Date(entry.startedAt))}–${time.format(new Date(entry.at))}` : time.format(new Date(entry.at))}{entry.device ? ` · ${entry.device.browser}, ${entry.device.os}` : ''}{(entry.action === 'login' || entry.action === 'login_failed' || entry.action === 'second_factor_failed' || entry.actor === 'request') && entry.ip ? ` · ${entry.ip}` : ''}</p>
               </div>
             </li>
           })}</ul>

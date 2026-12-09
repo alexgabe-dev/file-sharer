@@ -6,6 +6,7 @@ export type ActivityAction =
   | 'upload' | 'folder_create' | 'rename' | 'move' | 'trash' | 'restore' | 'purge'
   | 'share_create' | 'share_revoke' | 'request_create' | 'request_revoke'
   | 'vault_create' | 'vault_update' | 'vault_delete' | 'vault_unlock_failed'
+  | 'second_factor_failed' | 'passkey_add' | 'passkey_remove'
 
 export type Actor = { actor: 'owner' | 'member' | 'request' | 'anonymous'; name?: string | null; sessionId?: string | null }
 
@@ -13,7 +14,7 @@ export type ActivityEntry = { action: ActivityAction; spaceId?: string | null; t
 
 /** Events from the same person in a burst become one row: "Kati uploaded 12 photos". */
 const MERGE_WINDOW_MS = 10 * 60_000
-const MERGEABLE = new Set<ActivityAction>(['upload', 'folder_create', 'login_failed', 'vault_unlock_failed'])
+const MERGEABLE = new Set<ActivityAction>(['upload', 'folder_create', 'login_failed', 'vault_unlock_failed', 'second_factor_failed'])
 /**
  * A folder upload creates a whole tree, each subfolder with a different parent: those merge
  * regardless of the parent, and the row keeps the first (top) folder and where it was made.

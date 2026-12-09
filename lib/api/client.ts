@@ -99,7 +99,10 @@ export function fileUrl(slug: string) {
 }
 
 export type AuthRole = 'owner' | 'member'
-export type AuthSessionResponse = { authenticated: boolean; role?: AuthRole }
+export type SecondFactorMethod = 'passkey' | 'email'
+/** After a correct owner password: what the second step offers. */
+export type SecondFactorChallenge = { ticket: string; methods: SecondFactorMethod[]; email: string | null; emailSent: boolean }
+export type AuthSessionResponse = { authenticated: boolean; role?: AuthRole; secondFactor?: SecondFactorChallenge }
 
 export function authLogin(password: string): Promise<AuthSessionResponse> {
   return apiJson<AuthSessionResponse>('/api/v1/auth/login', { body: { password } })
@@ -254,3 +257,9 @@ export function uploadFileXhr(
     xhr.send(form)
   })
 }
+
+// ---- Second sign-in step ------------------------------------------------------------
+export const sendLoginCode = (ticket: string) => apiJson<{ sent: boolean; resendAfterSeconds: number }>('/api/v1/auth/2fa/email/send', { body: { ticket } })
+export const verifyLoginCode = (ticket: string, code: string) => apiJson<AuthSessionResponse>('/api/v1/auth/2fa/email', { body: { ticket, code } })
+export const loginPasskeyOptions = (ticket: string) => apiJson<unknown>('/api/v1/auth/2fa/passkey/options', { body: { ticket } })
+export const verifyLoginPasskey = (ticket: string, response: unknown) => apiJson<AuthSessionResponse>('/api/v1/auth/2fa/passkey', { body: { ticket, response } })
