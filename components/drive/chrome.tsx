@@ -11,6 +11,21 @@ export function Logo({ className = 'h-[22px]' }: { className?: string }) {
   return <img src="/vizitor-logo-orange.svg" alt="vizitor" width={70} height={22} className={`${className} w-auto select-none`} draggable={false} />
 }
 
+/** The vizitor line motifs (brand graphics) in two corners of the sign-in screens. Decorative only. */
+export function LineMotifs() {
+  return <div aria-hidden="true" className="vz-motifs pointer-events-none absolute inset-0 z-0 overflow-hidden">
+    <svg viewBox="0 0 260 260" fill="none" className="absolute -top-px -right-px w-[clamp(11rem,34vw,30rem)]">
+      <path pathLength={1} d="M40-30v110a90 90 0 0 0 90 90h160" />
+      <path pathLength={1} d="M68-30v110a62 62 0 0 0 62 62h160" />
+      <path pathLength={1} d="M96-30v110a34 34 0 0 0 34 34h160" />
+    </svg>
+    <svg viewBox="0 0 200 200" fill="none" className="absolute -bottom-px -left-px w-[clamp(12rem,36vw,32rem)]">
+      <path pathLength={1} d="M-25 30h65a95 95 0 0 1 95 95v100" />
+      <path pathLength={1} d="M-25 58h65a67 67 0 0 1 67 67v100" />
+    </svg>
+  </div>
+}
+
 /** Drag payload of files/folders moved inside the drive (keys like "f:id" / "d:id"). */
 export const ITEMS_MIME = 'application/x-vizitor-items'
 

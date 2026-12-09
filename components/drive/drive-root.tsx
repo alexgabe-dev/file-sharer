@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, Loader2, Lock } from 'lucide-react'
 import { useAuth } from '@/lib/auth/auth'
 import { ApiError, type SecondFactorChallenge } from '@/lib/api/client'
 import { listSpaces, lockSpace, unlockSpace, type SpaceSummary } from '@/lib/drive/api'
-import { Logo, type Section } from './chrome'
+import { LineMotifs, Logo, type Section } from './chrome'
 import { DriveWorkspace, type Clipboard } from './workspace'
 import { SecondFactorScreen } from './second-factor'
 
@@ -31,12 +31,13 @@ export function PasswordScreen({ title, subtitle, submitLabel, onSubmit, onBack 
     setError('')
     try { await onSubmit(password) } catch (caught) { setError(loginError(caught)); setPassword(''); input.current?.focus() } finally { setBusy(false) }
   }
-  return <main className="relative flex min-h-dvh flex-col bg-[#0c0e11] px-5 text-[#f1f1ec]">
-    <header className="flex h-20 items-center justify-between">
+  return <main className="relative isolate flex min-h-dvh flex-col overflow-hidden bg-[#0c0e11] px-5 text-[#f1f1ec]">
+    <LineMotifs />
+    <header className="relative z-10 flex h-20 items-center justify-between">
       <Logo />
       {onBack && <button onClick={onBack} className="flex items-center gap-2 text-sm text-[#92969b] transition hover:text-[#ff5c35]"><ArrowLeft className="size-4" /> Vissza</button>}
     </header>
-    <div className="flex flex-1 items-center justify-center pb-24">
+    <div className="relative z-10 flex flex-1 items-center justify-center pb-24">
       <form onSubmit={submit} className="w-full max-w-[24rem]">
         {subtitle && <p className="vz-eyebrow flex items-center gap-2"><Lock className="size-3" />{subtitle}</p>}
         <h1 className="vz-title mt-4 text-[clamp(2.25rem,7vw,3.25rem)]">{title}</h1>
