@@ -10,6 +10,8 @@ The app is private and password-gated: one deployment password (bcrypt `ACCESS_P
 
 With `NEXT_PUBLIC_APP_MODE=drive` the same frontend becomes the vizitor tárhely (tarhely.vizitor.hu): nested folders, any file type, share links, and the barnus space as a protected folder. See the "Tárhely" section of `docs/DEPLOYMENT.md`.
 
+AI connector: with `MCP_ENABLED=true` the API also serves an MCP server at `/mcp` (OAuth 2.1) that ChatGPT, Claude and Gemini can use to browse, read and organise the drive. See `docs/MCP.md`.
+
 Scripts: `npm run typecheck`, `npm run lint`, `npm run test` (frontend + backend suites), `npm run build`, `npm run backend:build`, and the operational CLIs `backend:migrate`, `backend:status`, `backend:backup`, `backend:restore`, `backend:reconcile`.
 
 See `docs/ARCHITECTURE.md` for the API and lifecycle; `docs/DEPLOYMENT.md` for Ubuntu/FFmpeg setup; `docs/OPERATIONS.md` for the production runbook (service user, systemd, health checks, logs, deployment, rollback); `docs/BACKUP_RESTORE.md` for backup/restore; `docs/file-sharer.service.example` for the systemd unit; and `docs/nginx.conf.example` for the reverse proxy. A CI workflow lives at `.github/workflows/ci.yml`.

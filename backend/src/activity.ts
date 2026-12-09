@@ -65,6 +65,9 @@ export function summarize(names: string[]): { target: string | null; count: numb
 
 export function deviceLabel(userAgent: string | null | undefined): { browser: string; os: string; mobile: boolean } {
   const ua = userAgent ?? ''
+  // AI connections (see mcp/oauth.ts): "vizitor-mcp/1 (ChatGPT)".
+  const connector = /^vizitor-mcp\/1 \((.*)\)$/.exec(ua)
+  if (connector) return { browser: connector[1] || 'MI-csatlakozó', os: 'MI-csatlakozó', mobile: false }
   const browser = /Edg\//.test(ua) ? 'Edge'
     : /OPR\/|Opera/.test(ua) ? 'Opera'
     : /SamsungBrowser/.test(ua) ? 'Samsung Internet'

@@ -57,6 +57,11 @@ export const config = {
   // Link in the e-mail; defaults to the first FRONTEND_ORIGIN.
   publicAppUrl: process.env.PUBLIC_APP_URL ?? '',
 
+  // AI connector (MCP + OAuth) at <api>/mcp. Off unless MCP_ENABLED=true.
+  mcpEnabled: (process.env.MCP_ENABLED ?? 'false') === 'true',
+  // The API's public origin, e.g. https://api.tarhely.vizitor.hu (default: taken from the request).
+  mcpPublicUrl: (process.env.MCP_PUBLIC_URL ?? '').replace(/\/$/, ''),
+
   // Upload and quota limits.
   maxUploadBytes: numberFrom('MAX_UPLOAD_BYTES', 1024 * 1024 * 1024),
   maxFilesPerSpace: numberFrom('MAX_FILES_PER_SPACE', 10000),

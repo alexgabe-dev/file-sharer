@@ -2,7 +2,7 @@ import Fastify, { LogController, type FastifyReply, type FastifyRequest } from '
 import cors from '@fastify/cors'
 import cookie from '@fastify/cookie'
 import multipart from '@fastify/multipart'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { join } from 'node:path'
 import { Transform, type TransformCallback } from 'node:stream'
@@ -33,6 +33,8 @@ import { registerRequestRoutes } from './uploads/requests'
 import { actorOf, deviceLabel, logActivity } from './activity'
 import { resendSender, runDigest } from './notify'
 import { lockSpace, ownerConfigured, spaceAccess, unlockSpace, type AccessSession } from './auth/access'
+import { registerOAuth } from './mcp/oauth'
+import { registerMcpRoutes } from './mcp/server'
 
 declare module 'fastify' {
   interface FastifyRequest { accessSession: AccessSession | null }
@@ -141,7 +143,17 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   const PUBLIC_PATHS = new Set(['/health/live', '/health/ready', '/robots.txt', '/api/v1/auth/login', '/api/v1/auth/session', '/api/v1/auth/logout'])
   const PUBLIC_PREFIX = '/api/v1/public/'
   const pathOf = (request: FastifyRequest) => request.url.split('?')[0]
-  const isPublic = (request: FastifyRequest) => PUBLIC_PATHS.has(pathOf(request)) || pathOf(request).startsWith(PUBLIC_PREFIX)
+  // The AI connector authenticates with OAuth bearer tokens, not the session cookie.
+  const isMcpPath = (path: string) => settings.mcpEnabled && (path === '/mcp' || path.startsWith('/oauth/') || path.startsWith('/.well-known/'))
+  const isPublic = (request: FastifyRequest) => PUBLIC_PATHS.has(pathOf(request)) || pathOf(request).startsWith(PUBLIC_PREFIX) || isMcpPath(pathOf(request))
+  // In-process requests the connector makes on behalf of its session (app.inject): they carry this
+  // per-process secret, which never leaves the process, instead of a cookie and a CSRF token.
+  const internalSecret = Buffer.from(randomBytes(32).toString('base64url'))
+  const internalHeaders = (sessionId: string) => ({ 'x-internal-auth': internalSecret.toString(), 'x-internal-session': sessionId })
+  const isInternal = (request: FastifyRequest) => {
+    const header = request.headers['x-internal-auth']
+    return typeof header === 'string' && header.length === internalSecret.length && timingSafeEqual(Buffer.from(header), internalSecret)
+  }
   const roleOf = (scope: 'owner' | 'legacy') => (scope === 'owner' || !ownerConfigured(settings) ? 'owner' : 'member')
 
   const readSession = (request: FastifyRequest): (AccessSession & { lastSeenAt: string }) | null => {
@@ -152,8 +164,26 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     return { id: row.id, scope: row.scope, lastSeenAt: row.last_seen_at }
   }
 
+  // ---- AI connector (MCP) with its OAuth server; off unless MCP_ENABLED=true ----
+  const mcp = settings.mcpEnabled ? registerOAuth(app, {
+    db, settings, ownerVerifier, rateLimitAuth: authRateLimit,
+    checkVaultPassword: (vault, password) => (vault.password_hash ? bcrypt.compare(password, vault.password_hash) : passwordVerifier.verify(password)),
+  }) : null
+  if (mcp) {
+    const appUrl = (settings.publicAppUrl || settings.frontendOrigins.find((origin) => origin.includes('tarhely')) || settings.frontendOrigins[0] || '').replace(/\/$/, '')
+    registerMcpRoutes(app, { db, storage, settings, authenticate: mcp.authenticate, internalHeaders, appUrl })
+  }
+
   app.decorateRequest('accessSession', null)
   app.addHook('onRequest', async (request) => {
+    if (isInternal(request)) {
+      const row = db.prepare('SELECT * FROM access_sessions WHERE id = ?').get(String(request.headers['x-internal-session'] ?? '')) as Parameters<typeof isSessionValid>[0] | undefined
+      if (!row || !isSessionValid(row, new Date().toISOString())) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.')
+      request.accessSession = { id: row.id, scope: row.scope }
+      return
+    }
+    // A connector request counts against its own session budget, like a signed-in browser.
+    if (pathOf(request) === '/mcp' && mcp) { const auth = mcp.authenticate(request); if (auth) request.accessSession = { id: auth.sessionId, scope: 'owner' }; return }
     if (settings.authDisabled || request.method === 'OPTIONS' || isPublic(request)) return
     const session = readSession(request)
     if (!session) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.')
@@ -181,7 +211,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   })
 
   app.addHook('preHandler', async (request) => {
-    if (settings.authDisabled || isPublic(request)) return
+    if (settings.authDisabled || isPublic(request) || isInternal(request)) return
     if (!['POST', 'PUT', 'DELETE', 'PATCH'].includes(request.method)) return
     const header = request.headers['x-csrf-token']
     const cookieToken = request.cookies[CSRF_COOKIE] as string | undefined
