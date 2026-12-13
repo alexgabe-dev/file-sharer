@@ -13,7 +13,7 @@ export function Modal({ open, onOpenChange, title, description, children, wide =
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
       <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[3px] transition-opacity data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
-      <Dialog.Popup initialFocus={initialFocus} className={`confirm-pop fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[12px] border border-border bg-popover p-6 text-card-foreground shadow-[0_30px_80px_-20px_#000] outline-none focus-visible:outline-none ${wide === 'xl' ? 'max-w-2xl' : wide ? 'max-w-lg' : 'max-w-sm'}`}>
+      <Dialog.Popup initialFocus={initialFocus} data-sheet={wide ? '' : undefined} className={`vz-modal confirm-pop fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[12px] border border-border bg-popover p-6 text-card-foreground shadow-[0_30px_80px_-20px_#000] outline-none focus-visible:outline-none ${wide === 'xl' ? 'max-w-2xl' : wide ? 'max-w-lg' : 'max-w-sm'}`}>
         <Dialog.Title className="vz-title text-[1.65rem]">{title}</Dialog.Title>
         {description && <Dialog.Description className="mt-1.5 text-sm leading-6 text-muted-foreground">{description}</Dialog.Description>}
         {children}
@@ -151,7 +151,7 @@ export function MoveDialog({ open, onOpenChange, folders, movingFolderIds, sourc
       </ul>
     </>}
     {across && target?.kind !== 'drive' && !locked && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">Védett mappába kerülnek: a megosztó és fájlkérő linkjeik megszűnnek, és csak a mappa jelszavával lesznek elérhetők.</p>}
-    <div className="mt-5 flex justify-end gap-2"><Dialog.Close className={secondaryButton}>Mégse</Dialog.Close>{alreadyHere && <span className="mr-auto self-center text-sm text-muted-foreground">Már ebben a mappában van.</span>}<button disabled={busy || alreadyHere || locked || loading} onClick={async () => { setBusy(true); try { await onMove(location, across ? place : undefined); onOpenChange(false) } catch { /* shown by caller */ } finally { setBusy(false) } }} className={primaryButton}>{busy && !locked && <Loader2 className="size-4 animate-spin" />}Áthelyezés ide</button></div>
+    <div className="mt-5 flex flex-wrap justify-end gap-2">{alreadyHere && <span className="mr-auto self-center text-sm text-muted-foreground max-sm:basis-full">Már ebben a mappában van.</span>}<Dialog.Close className={secondaryButton}>Mégse</Dialog.Close><button disabled={busy || alreadyHere || locked || loading} onClick={async () => { setBusy(true); try { await onMove(location, across ? place : undefined); onOpenChange(false) } catch { /* shown by caller */ } finally { setBusy(false) } }} className={primaryButton}>{busy && !locked && <Loader2 className="size-4 animate-spin" />}Áthelyezés ide</button></div>
   </Modal>
 }
 

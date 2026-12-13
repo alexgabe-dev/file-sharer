@@ -139,8 +139,8 @@
 }
 
 @keyframes toast-arrive {
-  0% { opacity: 0; transform: translate(-50%, 12px) scale(.96); }
-  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  0% { opacity: 0; transform: translateY(12px) scale(.96); }
+  100% { opacity: 1; transform: none; }
 }
 
 .folder-nav-item { animation: folder-arrive .45s both; }
@@ -348,3 +348,72 @@ html.vz .vz-motifs svg:first-child path:nth-child(3) { opacity: 0.2; }
   html.vz .vz-motifs svg:last-child path:nth-child(2) { animation-delay: 0.42s; }
 }
 @keyframes vz-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* ---- Phone & tablet: app-like chrome ----------------------------------------------
+   Bottom tab bar under lg; everything that floats at the bottom edge sits above it. */
+html.vz { --vz-tabbar: 0px; --vz-ease-sheet: cubic-bezier(.32,.72,0,1); }
+@media (max-width: 1023px) { html.vz { --vz-tabbar: calc(3.25rem + env(safe-area-inset-bottom)); } }
+
+.vz-tabbar { transition: transform .32s var(--vz-ease-sheet), opacity .2s ease; }
+.vz-tabbar[data-hidden] { transform: translateY(100%); opacity: 0; pointer-events: none; }
+
+.vz-toast { bottom: calc(var(--vz-tabbar) + .875rem); }
+@media (min-width: 1024px) { .vz-toast { bottom: 1.5rem; } .vz-toast[data-raised] { bottom: 5.5rem; } }
+@media (max-width: 1023px) { .vz-toast[data-raised] { bottom: calc(4.5rem + env(safe-area-inset-bottom)); } }
+.vz-upload-panel { bottom: calc(var(--vz-tabbar) + .5rem); }
+@media (min-width: 1024px) { .vz-upload-panel { bottom: 1rem; } }
+.vz-fab { bottom: calc(var(--vz-tabbar) + 1rem); }
+
+/* Action sheet (phone menus) and bottom sheets: rise with the iOS sheet curve, fall away quickly. */
+@keyframes vz-sheet-up { from { transform: translateY(105%); } }
+@keyframes vz-sheet-down { to { transform: translateY(105%); } }
+@keyframes vz-fade-in { from { opacity: 0; } }
+@keyframes vz-fade-out { to { opacity: 0; } }
+.vz-action-sheet { animation: vz-sheet-up .42s var(--vz-ease-sheet) both; transition: transform .3s var(--vz-ease-sheet); touch-action: pan-y; }
+.vz-sheet-backdrop { animation: vz-fade-in .3s ease both; }
+[data-closing] > .vz-action-sheet { animation: vz-sheet-down .2s cubic-bezier(.4,0,1,1) both; }
+[data-closing] > .vz-sheet-backdrop { animation: vz-fade-out .2s ease both; }
+
+/* Drawer ("Továbbiak") slides in from the left. */
+@keyframes vz-drawer-in { from { transform: translateX(-100%); } }
+.vz-drawer { animation: vz-drawer-in .38s var(--vz-ease-sheet) both; }
+.vz-drawer-backdrop { animation: vz-fade-in .3s ease both; }
+
+/* Compact navigation title: fades in once the large title has scrolled away. */
+.vz-navtitle { opacity: 0; transform: translateY(4px); transition: opacity .2s ease, transform .25s var(--vz-ease-sheet); }
+[data-scrolled] .vz-navtitle { opacity: 1; transform: none; }
+.vz-navbar { transition: background-color .2s ease, border-color .2s ease; border-color: transparent; }
+.vz-navbar[data-scrolled] { border-color: #ffffff12; background: color-mix(in oklab, #0c0e11 82%, transparent); }
+
+@media (max-width: 767px) {
+  /* Dialogs: forms stay centred like iOS alerts; the bigger ones become bottom sheets. */
+  .vz-modal[data-sheet] {
+    left: 0; right: 0; top: auto; bottom: 0; width: 100%; max-width: none; translate: none;
+    max-height: 92dvh; border-radius: 20px 20px 0 0; border-bottom: 0;
+    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+    animation: vz-sheet-up .45s var(--vz-ease-sheet) both;
+  }
+  .vz-modal[data-sheet][data-ending-style] { animation: vz-sheet-down .2s cubic-bezier(.4,0,1,1) both; }
+  .vz-modal .vz-btn { min-height: 2.875rem; font-size: .9375rem; }
+  .vz-modal[data-sheet]::before { content: ''; display: block; width: 2.25rem; height: 5px; margin: -.75rem auto 1rem; border-radius: 9999px; background: #ffffff33; }
+
+  /* Details: a bottom sheet instead of a side panel. */
+  .vz-details-sheet { animation: vz-sheet-up .45s var(--vz-ease-sheet) both; }
+
+  /* Phone list: edge-to-edge rows with inset hairlines, like a native list. */
+  .vz-files { border: 0; background: transparent; box-shadow: none; border-radius: 0; }
+  .drive-row { border-radius: 12px; }
+  .drive-row + .drive-row::before { content: ''; position: absolute; top: 0; left: 3.625rem; right: .75rem; height: 1px; background: #ffffff0d; pointer-events: none; }
+  [data-selecting] .drive-row + .drive-row::before { left: 5.5rem; }
+  .drive-row[data-selected='true']::before, .drive-row[data-selected='true'] + .drive-row::before { opacity: 0; }
+}
+/* Touch: rows and cards answer the finger at once. */
+@media (hover: none) {
+  .drive-item { transition: background-color .25s ease, transform .25s var(--vz-ease-sheet); }
+  .drive-item:active { background: #ffffff0d; transition-duration: 0s; }
+  .drive-card:active { transform: scale(.98); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vz-action-sheet, .vz-sheet-backdrop, .vz-drawer, .vz-drawer-backdrop, .vz-modal[data-sheet], .vz-details-sheet { animation: none !important; }
+  .vz-tabbar, .vz-navtitle { transition: none; }
+}

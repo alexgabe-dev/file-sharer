@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
-  ArrowDown, ArrowUp, Check, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Inbox, Info, Keyboard, Link2, List,
-  ListChecks, Menu, Minus, MoreHorizontal, Pencil, Plus, RotateCcw, Scissors, Search, Star, StarOff, Trash2, Upload, X,
+  ArrowDown, ArrowDownAZ, ArrowUp, CalendarDays, Check, ChevronLeft, CircleCheck, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Inbox, Info,
+  Keyboard, Link2, List, ListChecks, Minus, MoreHorizontal, Pencil, Plus, RotateCcw, Scissors, Search, Star, StarOff, Trash2, Upload, Weight, X,
 } from 'lucide-react'
 import { useFileSpace } from '@/lib/files/use-file-space'
 import { downloadFile } from '@/lib/files/share'
@@ -20,9 +20,10 @@ import {
   type Clipboard, type Item, type Nav, type SortKey,
 } from '@/lib/drive/workspace-model'
 import { FileViewer } from '@/components/shared-files/viewer'
-import { ContextMenu, ITEMS_MIME, Sidebar, Toast, UploadPanel, type MenuEntry, type ToastState } from './chrome'
+import { ContextMenu, ITEMS_MIME, Logo, Sidebar, TabBar, Toast, UploadPanel, useScrollLock, type MenuEntry, type MenuHeader, type Tab, type ToastState } from './chrome'
 import { ConfirmDialog, copyText, MoveDialog, NameDialog, RequestDialog, ShareDialog, ShortcutsDialog, VaultDialog, type ShareTarget } from './dialogs'
 import { FileCard, fileKey, FolderCard, folderKey, ListRow } from './items'
+import { FileGlyph, FolderGlyph } from './file-icon'
 import { Peek } from './peek'
 import { DetailsPanel } from './details'
 import { ActivityView } from './activity'
@@ -43,7 +44,7 @@ const VIEWER_LABELS = {
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]'
 const LIST_COLUMNS = 'grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto]'
 /** Actions the narrow selection bar already shows as buttons, left out of its "Továbbiak" menu. */
-const BAR_ACTIONS = ['Letöltés', 'Letöltés ZIP-ben', 'Áthelyezés…', 'Kukába helyezés']
+const BAR_ACTIONS = ['Letöltés', 'Letöltés ZIP-ben', 'Áthelyezés…', 'Kukába helyezés', 'Kijelölés']
 
 type Dialog = null
   | { type: 'newFolder' } | { type: 'rename'; item: Item } | { type: 'move'; keys: string[]; place?: string }
@@ -78,12 +79,17 @@ export function DriveWorkspace(props: Props) {
   const [sortDesc, setSortDesc] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const anchorRef = useRef<string | null>(null)
-  const [menu, setMenu] = useState<{ at: { x: number; y: number; above?: boolean }; entries: MenuEntry[] } | null>(null)
+  const [menu, setMenu] = useState<{ at: { x: number; y: number; above?: boolean }; entries: MenuEntry[]; header?: MenuHeader } | null>(null)
+  // Phone "Kijelölés": taps pick items even before the first one is selected.
+  const [selectMode, setSelectMode] = useState(false)
+  const selecting = selected.size > 0 || selectMode
   const [viewerId, setViewerId] = useState<string | null>(null)
   const [usage, setUsage] = useState<Usage | null>(null)
   const [shares, setShares] = useState<ShareLink[] | null>(null)
   const [requests, setRequests] = useState<SpacedRequest[] | null>(null)
   const [details, setDetailsState] = useState(false)
+  // Details opened from a phone sheet describe that item without selecting it.
+  const [detailsKeys, setDetailsKeys] = useState<Set<string> | null>(null)
   // The panel only reopens by itself where it sits beside the list; on narrow screens it would cover it.
   useEffect(() => {
     const wide = window.matchMedia('(min-width: 1280px)')
@@ -94,21 +100,19 @@ export function DriveWorkspace(props: Props) {
   }, [])
   const setDetails = useCallback((value: boolean | ((current: boolean) => boolean)) => setDetailsState((current) => {
     const next = typeof value === 'function' ? value(current) : value
+    if (!next) setDetailsKeys(null)
     window.localStorage.setItem('vz-details', next ? '1' : '0')
     return next
   }), [])
   const [toast, setToast] = useState<ToastState | null>(null)
   const [drawer, setDrawer] = useState(false)
   // Open menu on a phone: the page behind it must not scroll (iOS scrolls it through the backdrop otherwise).
+  useScrollLock(drawer)
   useEffect(() => {
     if (!drawer) return
-    const root = document.documentElement
-    const previous = [root.style.overflow, document.body.style.overflow]
-    root.style.overflow = 'hidden'
-    document.body.style.overflow = 'hidden'
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setDrawer(false) }
     window.addEventListener('keydown', onKey)
-    return () => { [root.style.overflow, document.body.style.overflow] = previous; window.removeEventListener('keydown', onKey) }
+    return () => window.removeEventListener('keydown', onKey)
   }, [drawer])
   const [dragOver, setDragOver] = useState(false)
   const [dropKey, setDropKey] = useState<string | null>(null)
@@ -133,6 +137,18 @@ export function DriveWorkspace(props: Props) {
   const coarse = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches, [])
   // Phone layout (touch, or just a narrow window): a tap opens, the checkbox selects.
   const compact = useMediaQuery('(hover: none), (max-width: 767px)')
+  // Phone: native-app chrome (navigation bar, large title, action sheets, docked toolbar).
+  const phone = useMediaQuery('(max-width: 767px)')
+  // The compact title appears in the navigation bar once the large one has scrolled under it.
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const title = titleRef.current
+    if (!phone || !title) { setScrolled(false); return }
+    const observer = new IntersectionObserver(([entry]) => setScrolled(!entry.isIntersecting), { rootMargin: '-48px 0px 0px 0px' })
+    observer.observe(title)
+    return () => observer.disconnect()
+  }, [phone, space.remoteError])
 
   const notify = useCallback((message: string, extra: Omit<ToastState, 'message'> = {}) => {
     setToast({ message, ...extra })
@@ -148,6 +164,7 @@ export function DriveWorkspace(props: Props) {
     withTransition(() => {
       setNavState(next)
       setSelected(new Set())
+      setSelectMode(false)
       setQuery('')
       setDrawer(false)
       revealRef.current = reveal ?? null
@@ -161,7 +178,7 @@ export function DriveWorkspace(props: Props) {
     if (url !== `${window.location.pathname}${window.location.search}`) window.history.pushState(null, '', url)
   }, [token])
   useEffect(() => {
-    const onPop = () => withTransition(() => { setNavState(readNav()); setSelected(new Set()); window.scrollTo({ top: 0 }) })
+    const onPop = () => withTransition(() => { setNavState(readNav()); setSelected(new Set()); setSelectMode(false); window.scrollTo({ top: 0 }) })
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
@@ -319,7 +336,9 @@ export function DriveWorkspace(props: Props) {
     ]
     const allStarred = items.every((item) => (item.kind === 'folder' ? item.folder.starred : item.file.starred))
     const entries: MenuEntry[] = []
-    if (single) entries.push({ label: 'Megnyitás', icon: Eye, onSelect: () => openItem(single), shortcut: single.kind === 'file' ? 'Space' : '↵' })
+    // On touch a tap already opens, so the sheet leaves "Megnyitás" out.
+    if (single && !compact) entries.push({ label: 'Megnyitás', icon: Eye, onSelect: () => openItem(single), shortcut: single.kind === 'file' ? 'Space' : '↵' })
+    if (single && compact && !selectMode) entries.push({ label: 'Kijelölés', icon: CircleCheck, onSelect: () => { setSelectMode(true); setSelected(new Set(keys)) } })
     const zip = items.length > 1 || single?.kind === 'folder'
     entries.push({ label: zip ? 'Letöltés ZIP-ben' : 'Letöltés', icon: Download, onSelect: () => download(keys) })
     if (single && isOwner) entries.push({ label: 'Megosztás linkkel', icon: Link2, onSelect: () => startShare(single) })
@@ -335,10 +354,10 @@ export function DriveWorkspace(props: Props) {
     if (single && (searching || nav.section !== 'drive')) {
       entries.push({ label: 'Ugrás a helyére', icon: FolderInput, onSelect: () => setNav({ section: 'drive', folderId: parentOf(single) }, keys[0]) })
     }
-    entries.push({ label: 'Részletek', icon: Info, onSelect: () => setDetails(true), shortcut: 'I' })
+    entries.push({ label: 'Részletek', icon: Info, onSelect: () => { if (compact && !keys.every((key) => selected.has(key))) setDetailsKeys(new Set(keys)); setDetails(true) }, shortcut: 'I' })
     entries.push('separator', { label: 'Kukába helyezés', icon: Trash2, danger: true, onSelect: () => trashKeys(keys), shortcut: K.del })
     return entries
-  }, [resolve, inTrash, restoreKeys, openItem, download, isOwner, startShare, toggleStar, searching, nav.section, setNav, trashKeys, K.mod, K.del, cutKeys, setDetails])
+  }, [resolve, inTrash, restoreKeys, openItem, download, isOwner, startShare, toggleStar, searching, nav.section, setNav, trashKeys, K.mod, K.del, cutKeys, setDetails, compact, selectMode, selected])
 
   const createEntries = useMemo<MenuEntry[]>(() => [
     { label: 'Új mappa', icon: FolderPlus, onSelect: () => setDialog({ type: 'newFolder' }), shortcut: `${K.shift}N` },
@@ -348,7 +367,24 @@ export function DriveWorkspace(props: Props) {
     ...(pending > 0 && isOwner ? ['separator' as const, { label: `Beillesztés ide (${pending})`, icon: FolderInput, shortcut: `${K.mod}V`, onSelect: paste }] : []),
     ...(isOwner ? ['separator' as const, { label: 'Fájlkérő link ide…', icon: Inbox, onSelect: requestHere }] : []),
   ], [pending, paste, K.mod, K.shift, isOwner, requestHere])
-  const openMenu = (at: { x: number; y: number; above?: boolean }, entries: MenuEntry[]) => setMenu({ at, entries })
+  const closeMenu = useCallback(() => setMenu(null), [])
+  const openMenu = (at: { x: number; y: number; above?: boolean }, entries: MenuEntry[], header?: MenuHeader) => setMenu({ at, entries, header })
+  /** Who an action sheet is about: the item's name and icon, or how many are selected. */
+  const headerFor = (keys: string[]): MenuHeader | undefined => {
+    const items = keys.map(resolve).filter((item): item is Item => item !== null)
+    if (items.length === 0) return undefined
+    if (items.length > 1) {
+      const bytes = items.reduce((sum, item) => sum + (item.kind === 'file' ? item.file.sizeBytes : 0), 0)
+      return { title: `${items.length} elem kijelölve`, subtitle: bytes > 0 ? formatBytes(bytes) : undefined }
+    }
+    const [item] = items
+    if (item.kind === 'folder') return { title: item.folder.name, subtitle: 'Mappa', icon: <FolderGlyph className="h-[27px] w-[34px] shrink-0" /> }
+    const { file } = item
+    const icon = file.thumbnailUrl && file.kind !== 'document'
+      ? <img src={file.thumbnailUrl} alt="" className="size-10 shrink-0 rounded-[8px] object-cover" />
+      : <FileGlyph name={file.name} mimeType={file.mimeType} />
+    return { title: file.name, subtitle: `${formatBytes(file.sizeBytes)} · ${formatDate(file.updatedAt ?? file.uploadedAt)}`, icon }
+  }
 
   // ---- Pointer: marquee / long-press selection and the Alt peek ---------------
   const pointer = usePointerSelection({ selected, setSelected, anchorRef, compact })
@@ -387,17 +423,18 @@ export function DriveWorkspace(props: Props) {
     if (!key) { if (element === event.currentTarget || element.dataset.surface) setSelected(new Set()); return }
     const action = element.closest<HTMLElement>('[data-action]')?.dataset.action
     if (action === 'menu') {
-      const keys = keysFor(key)
+      // Touch: the sheet is about this item only and leaves no selection behind when it closes.
+      const keys = compact && !selecting ? [key] : keysFor(key)
       const rect = element.closest('button')!.getBoundingClientRect()
-      openMenu({ x: rect.right - 224, y: rect.bottom + 4 }, itemEntries(keys))
+      openMenu({ x: rect.right - 224, y: rect.bottom + 4 }, itemEntries(keys), headerFor(keys))
       return
     }
     if (action === 'toggle') { toggleKey(key); return }
     // Touch: a tap opens (like a phone file manager) unless a selection is in progress.
-    if (compact && selected.size === 0 && !event.shiftKey) { const item = resolve(key); if (item) openItem(item); return }
+    if (compact && !selecting && !event.shiftKey) { const item = resolve(key); if (item) openItem(item); return }
     // With a selection in progress a plain click adds/removes, so several items can be picked without Ctrl.
     // Clicking the only selected item again clears it.
-    if (selected.size > 0 && !event.shiftKey) { toggleKey(key); return }
+    if (selecting && !event.shiftKey) { toggleKey(key); return }
     selectWith(key, event)
   }
   const onContentDoubleClick = (event: React.MouseEvent) => {
@@ -413,7 +450,8 @@ export function DriveWorkspace(props: Props) {
     const key = keyFromEvent(event)
     if (!key) { if (!inTrash && nav.section === 'drive') openMenu(at, createEntries); return }
     if (!selected.has(key)) anchorRef.current = key
-    openMenu(at, itemEntries(keysFor(key)))
+    const keys = keysFor(key)
+    openMenu(at, itemEntries(keys), headerFor(keys))
   }
 
   // ---- Drag and drop: internal drag (move) and external drag (upload) share the drop handlers ----
@@ -529,9 +567,42 @@ export function DriveWorkspace(props: Props) {
   const allSelected = orderedKeys.length > 0 && orderedKeys.every((key) => selected.has(key))
   const someSelected = !allSelected && orderedKeys.some((key) => selected.has(key))
   const selectAll = useCallback(() => setSelected(new Set(orderedKeys)), [orderedKeys])
+  const folderMeta = (id: string) => {
+    const total = (childFolders.get(id)?.length ?? 0) + (filesByFolder.get(id)?.length ?? 0)
+    return total === 0 ? 'Üres' : `${total} elem`
+  }
+  const sortLabels: Record<SortKey, { label: string; icon: typeof List; asc: string; desc: string }> = {
+    name: { label: 'Név', icon: ArrowDownAZ, asc: 'A–Z', desc: 'Z–A' },
+    modified: { label: 'Dátum', icon: CalendarDays, asc: 'legrégebbi elöl', desc: 'legújabb elöl' },
+    size: { label: 'Méret', icon: Weight, asc: 'legkisebb elöl', desc: 'legnagyobb elöl' },
+  }
+  /** The phone navigation bar's "…" sheet: select, view, sort and the folder's own actions. */
+  const optionsEntries = (): MenuEntry[] => {
+    const filesView = nav.section !== 'shared' && nav.section !== 'activity'
+    const entries: MenuEntry[] = []
+    if (filesView && totalShown > 0) entries.push({ label: 'Kijelölés', icon: CircleCheck, onSelect: () => setSelectMode(true) })
+    if (filesView) {
+      entries.push('separator',
+        { label: 'Lista', icon: List, checked: view === 'list', onSelect: () => setViewPref('list') },
+        { label: 'Rács', icon: Grid2X2, checked: view === 'grid', onSelect: () => setViewPref('grid') },
+        'separator',
+        ...(['name', 'modified', 'size'] as const).map((key) => ({
+          label: sortLabels[key].label, icon: sortLabels[key].icon, checked: sortKey === key, onSelect: () => setSort(key),
+          hint: sortKey === key ? (sortDesc ? sortLabels[key].desc : sortLabels[key].asc) : undefined,
+        })))
+    }
+    if (nav.section === 'drive' && !searching) {
+      entries.push('separator', { label: 'Új mappa', icon: FolderPlus, onSelect: () => setDialog({ type: 'newFolder' }) })
+      if (pending > 0 && isOwner) entries.push({ label: `Beillesztés ide (${pending})`, icon: FolderInput, onSelect: paste })
+      if (isOwner) entries.push({ label: 'Fájlkérő link ide…', icon: Inbox, onSelect: requestHere })
+    }
+    if (inTrash && space.trash.length + space.trashFolders.length > 0) entries.push('separator', { label: 'Kuka ürítése', icon: Trash2, danger: true, onSelect: () => setDialog({ type: 'empty' }) })
+    return entries.filter((entry, at, list) => entry !== 'separator' || (at > 0 && at < list.length - 1 && list[at - 1] !== 'separator'))
+  }
   const locationOf = (folderId: string | null, deletedAt?: number) => inTrash ? trashNote(folderId, deletedAt) : showLocation ? pathOf(folderId) : undefined
 
-  const detailsState = useDetails({ open: details, selected, resolve, filesByFolder, childFolders, folderById, pathOf, nav, searching, rootName, shares, isOwner })
+  useScrollLock(details && phone)
+  const detailsState = useDetails({ open: details, selected: detailsKeys ?? selected, resolve, filesByFolder, childFolders, folderById, pathOf, nav, searching, rootName, shares, isOwner })
 
   if (space.remoteError) return <main className="flex min-h-dvh items-center justify-center p-6 text-center">
     <div>
@@ -585,7 +656,7 @@ export function DriveWorkspace(props: Props) {
       <p className="p-5 text-sm text-[#7d878e]">Jelölj ki egy elemet.</p>
     </div>
 
-  const search = <label className="flex h-10 min-w-0 flex-1 items-center gap-3 rounded-[6px] border border-[#ffffff14] bg-[#111419] px-3.5 transition focus-within:border-[#ff5c3580] lg:max-w-xl">
+  const search = <label className="flex h-10 min-w-0 flex-1 items-center gap-3 rounded-[6px] border border-[#ffffff14] bg-[#111419] px-3.5 transition focus-within:border-[#ff5c3580] max-md:gap-2 max-md:rounded-[10px] max-md:border-transparent max-md:bg-[#ffffff0f] max-md:px-2.5 lg:max-w-xl">
     <Search className="size-4 shrink-0 text-[#7d878e]" />
     <input ref={searchRef} value={query} placeholder={inTrash ? 'Keresés a kukában' : 'Keresés a tárhelyen'} aria-label="Keresés"
       className="min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:outline-none placeholder:text-[#6b747b]"
@@ -662,9 +733,9 @@ export function DriveWorkspace(props: Props) {
   const draggable = !inTrash && !coarse
   const items = space.remoteLoading ? <Skeleton view={view} />
     : totalShown === 0 ? <EmptyState section={nav.section} searching={searching} onUpload={() => fileInput.current?.click()} onNewFolder={() => setDialog({ type: 'newFolder' })} />
-      : view === 'list' ? <div data-surface="true">
+      : view === 'list' ? <div data-surface="true" className="max-md:-mx-2">
         {shownFolders.map((folder) => <ListRow key={folder.id} item={{ kind: 'folder', folder }} selected={selected.has(folderKey(folder.id))}
-          dropTarget={dropKey === folderKey(folder.id)} draggable={draggable} location={locationOf(folder.parentId ?? null, folder.deletedAt)} />)}
+          dropTarget={dropKey === folderKey(folder.id)} draggable={draggable} location={locationOf(folder.parentId ?? null, folder.deletedAt)} meta={folderMeta(folder.id)} />)}
         {shownFiles.map((file) => <ListRow key={file.id} item={{ kind: 'file', file }} selected={selected.has(fileKey(file.id))}
           draggable={draggable} location={locationOf(folderOf(file), file.deletedAt)} excerpt={excerptOf(file.id)} />)}
       </div> : <div data-surface="true" className="space-y-6 p-2">
@@ -681,9 +752,9 @@ export function DriveWorkspace(props: Props) {
       </div>
 
   const dropLabel = dropKey && dropKey !== 'root' ? folderById.get(dropKey.slice(2))?.name : currentFolder?.name ?? 'meghajtó'
-  const filesPanel = <section aria-label="Fájlok" className={`vz-panel relative mt-8 ${count > 0 ? 'mb-20' : ''}`}>
-    {/* Window bar + column header stay visible while scrolling long lists. */}
-    <div className="sticky top-16 z-20 rounded-t-[12px] bg-[#111419]">
+  const filesPanel = <section aria-label="Fájlok" className={`vz-panel vz-files relative mt-4 md:mt-8 ${selecting ? 'mb-20' : ''}`}>
+    {/* Window bar + column header stay visible while scrolling long lists. On a phone the "…" sheet has these. */}
+    <div className="sticky top-16 z-20 rounded-t-[12px] bg-[#111419] max-md:hidden">
       <div className="vz-bar flex items-center gap-4 rounded-t-[12px] px-3.5 py-2.5">
         <nav aria-label="Elérési út" className="vz-path flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-2 py-1 [scrollbar-width:none]">{breadcrumbs}</nav>
         <button onClick={() => setDetails((value) => !value)} aria-label="Részletek" title="Részletek (I)" aria-pressed={details}
@@ -699,8 +770,8 @@ export function DriveWorkspace(props: Props) {
     </div>
 
     {/* Content */}
-    <div ref={pointer.gridRef} role="grid" aria-multiselectable="true" aria-label={sectionTitle} data-surface="true" data-selecting={count > 0 || undefined}
-      tabIndex={count === 0 && totalShown > 0 ? 0 : -1} className="relative min-h-[50vh] select-none p-1.5 outline-none sm:p-2"
+    <div ref={pointer.gridRef} role="grid" aria-multiselectable="true" aria-label={sectionTitle} data-surface="true" data-selecting={selecting || undefined}
+      tabIndex={count === 0 && totalShown > 0 ? 0 : -1} className="relative min-h-[50vh] select-none p-1.5 outline-none max-md:px-0 sm:p-2"
       onFocus={(event) => { if (event.target === event.currentTarget && count === 0) selectFirst() }}
       onPointerDown={pointer.onPointerDown} onPointerOver={onPointerOver} onPointerLeave={onPointerLeave}
       onClick={onContentClick} onDoubleClick={onContentDoubleClick} onContextMenu={onContentContextMenu} onDragStart={onDragStart}>
@@ -715,7 +786,7 @@ export function DriveWorkspace(props: Props) {
     </div>
 
     {/* Status bar */}
-    <div className="flex items-center justify-between gap-3 rounded-b-[12px] border-t border-[#ffffff0d] bg-[#161a20] px-4 py-2 text-xs text-[#7d878e]">
+    <div className={`flex items-center justify-between gap-3 rounded-b-[12px] border-t border-[#ffffff0d] bg-[#161a20] px-4 py-2 text-xs text-[#7d878e] max-md:justify-center max-md:border-0 max-md:bg-transparent max-md:py-4 max-md:text-[0.8125rem] ${totalShown === 0 ? 'max-md:hidden' : ''}`}>
       <span>
         {shownFolders.length > 0 && `${shownFolders.length} mappa · `}{shownFiles.length} fájl
         {shownFiles.length > 0 && ` · ${formatBytes(shownFiles.reduce((sum, file) => sum + file.sizeBytes, 0))}`}
@@ -728,33 +799,45 @@ export function DriveWorkspace(props: Props) {
     const rect = event.currentTarget.getBoundingClientRect()
     const entries: MenuEntry[] = [
       ...(!allSelected ? [{ label: 'Összes kijelölése', icon: ListChecks, onSelect: selectAll }] : []),
-      ...itemEntries([...selected]).filter((entry) => entry === 'separator' || !BAR_ACTIONS.includes(entry.label)),
+      ...(count > 0 ? itemEntries([...selected]) : []).filter((entry) => entry === 'separator' || !BAR_ACTIONS.includes(entry.label)),
     ]
     // No separator at either end or twice in a row.
     const tidy = entries.filter((entry, at, list) => entry !== 'separator' || (at > 0 && at < list.length - 1 && list[at - 1] !== 'separator'))
-    openMenu({ x: Math.max(8, rect.right - 232), y: rect.top - 12, above: true }, tidy)
+    openMenu({ x: Math.max(8, rect.right - 232), y: rect.top - 12, above: true }, tidy, count > 0 ? headerFor([...selected]) : undefined)
   }
-  const selectionBar = count > 0 && !viewerId && <div role="toolbar" aria-label="Kijelölt elemek"
-    className={`vz-selbar fixed bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#ffffff14] bg-[#161a20f2] p-1.5 pl-2 shadow-[0_18px_50px_-12px_#000000cc] backdrop-blur-md lg:left-[calc(50%+8rem)] ${details ? 'xl:left-[calc(50%-2rem)]' : ''}`}>
-    <button onClick={() => setSelected(new Set())} aria-label="Kijelölés megszüntetése" title="Kijelölés megszüntetése (Esc)"
-      className="flex size-9 items-center justify-center rounded-full text-[#a8aeb2] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]"><X className="size-4" /></button>
-    <span className="whitespace-nowrap px-1.5 text-sm tabular-nums sm:px-2" title={selectedBytes > 0 ? formatBytes(selectedBytes) : undefined}>
-      <span className="text-[#ff5c35]">{count}</span><span className="max-sm:sr-only"> kijelölve</span>
-    </span>
-    <span className="mx-1 h-5 w-px bg-[#ffffff14] sm:mx-1.5" aria-hidden />
-    {!allSelected && <ToolbarButton icon={ListChecks} label={`Összes kijelölése (${K.mod}A)`} onClick={selectAll} className="max-sm:hidden" />}
-    {inTrash ? <>
-      <ToolbarButton icon={RotateCcw} label="Visszaállítás" onClick={() => restoreKeys([...selected])} />
-      <ToolbarButton icon={Trash2} label="Végleges törlés" danger onClick={() => setDialog({ type: 'purge', keys: [...selected] })} />
-    </> : <>
-      <ToolbarButton icon={Download} label="Letöltés" onClick={() => download([...selected])} />
-      {isOwner && count === 1 && <ToolbarButton icon={Link2} label="Megosztás" className="max-sm:hidden" onClick={() => { const item = resolve([...selected][0]); if (item) startShare(item) }} />}
-      <ToolbarButton icon={FolderInput} label="Áthelyezés" onClick={() => setDialog({ type: 'move', keys: [...selected] })} />
-      <ToolbarButton icon={Star} label="Csillagozás" className="max-sm:hidden" onClick={() => toggleStar([...selected])} />
-      <ToolbarButton icon={Trash2} label="Kukába" danger onClick={() => trashKeys([...selected])} />
-      <ToolbarButton icon={MoreHorizontal} label="Továbbiak" className="sm:hidden" onClick={moreMenu} />
-    </>}
-  </div>
+  const clearSelection = () => { setSelected(new Set()); setSelectMode(false) }
+  const none = count === 0
+  const selectionActions = inTrash ? <>
+    <ToolbarButton icon={RotateCcw} label="Visszaállítás" disabled={none} onClick={() => restoreKeys([...selected])} />
+    <ToolbarButton icon={Trash2} label="Végleges törlés" danger disabled={none} onClick={() => setDialog({ type: 'purge', keys: [...selected] })} />
+  </> : <>
+    <ToolbarButton icon={Download} label="Letöltés" disabled={none} onClick={() => download([...selected])} />
+    {isOwner && count === 1 && <ToolbarButton icon={Link2} label="Megosztás" className="max-sm:hidden" onClick={() => { const item = resolve([...selected][0]); if (item) startShare(item) }} />}
+    <ToolbarButton icon={FolderInput} label="Áthelyezés" disabled={none} onClick={() => setDialog({ type: 'move', keys: [...selected] })} />
+    <ToolbarButton icon={Star} label="Csillagozás" className="max-sm:hidden" disabled={none} onClick={() => toggleStar([...selected])} />
+    <ToolbarButton icon={Trash2} label="Kukába" danger disabled={none} onClick={() => trashKeys([...selected])} />
+    <ToolbarButton icon={MoreHorizontal} label="Továbbiak" className="sm:hidden" disabled={none && allSelected} onClick={moreMenu} />
+  </>
+  const selectionBar = selecting && !viewerId && !dialog && !(phone && details) && (phone
+    // Phone: a toolbar docked to the bottom edge, in place of the tab bar.
+    ? <div role="toolbar" aria-label="Kijelölt elemek" className="vz-selbar fixed inset-x-0 bottom-0 z-[60] border-t border-[#ffffff12] bg-[#12151a]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl backdrop-saturate-150">
+      <div className="flex h-[3.25rem] items-center gap-0.5 px-2">
+        <button onClick={clearSelection} className="h-10 shrink-0 rounded-full px-3 text-[0.9375rem] font-semibold text-[#ff5c35] active:opacity-60">Kész</button>
+        <span className="min-w-0 flex-1 truncate text-center text-[0.8125rem] tabular-nums text-[#a8aeb2]">{none ? 'Koppints az elemekre' : <><span className="font-medium text-[#f1f1ec]">{count}</span> kijelölve</>}</span>
+        {selectionActions}
+      </div>
+    </div>
+    : <div role="toolbar" aria-label="Kijelölt elemek"
+      className={`vz-selbar fixed bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-[#ffffff14] bg-[#161a20f2] p-1.5 pl-2 shadow-[0_18px_50px_-12px_#000000cc] backdrop-blur-md lg:left-[calc(50%+8rem)] ${details ? 'xl:left-[calc(50%-2rem)]' : ''}`}>
+      <button onClick={clearSelection} aria-label="Kijelölés megszüntetése" title="Kijelölés megszüntetése (Esc)"
+        className="flex size-9 items-center justify-center rounded-full text-[#a8aeb2] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]"><X className="size-4" /></button>
+      <span className="whitespace-nowrap px-1.5 text-sm tabular-nums sm:px-2" title={selectedBytes > 0 ? formatBytes(selectedBytes) : undefined}>
+        <span className="text-[#ff5c35]">{count}</span><span className="max-sm:sr-only"> kijelölve</span>
+      </span>
+      <span className="mx-1 h-5 w-px bg-[#ffffff14] sm:mx-1.5" aria-hidden />
+      {!allSelected && <ToolbarButton icon={ListChecks} label={`Összes kijelölése (${K.mod}A)`} onClick={selectAll} className="max-sm:hidden" />}
+      {selectionActions}
+    </div>)
 
   const moveKeysOf = dialog?.type === 'move' ? dialog.keys : []
   const renameItem = dialog?.type === 'rename' ? dialog.item : null
@@ -817,30 +900,71 @@ export function DriveWorkspace(props: Props) {
     void uploadTree(tree ? collectFromInput(files) : Array.from(files).map((file) => ({ file, dirs: [] })), uploadTarget)
   }
 
+  // ---- Phone navigation bar: back to the parent folder, compact title, "…" sheet ----
+  const parentCrumb = breadcrumb.length > 1 ? breadcrumb[breadcrumb.length - 2] : null
+  const rootLabel = summary.kind === 'drive' ? 'Meghajtó' : summary.name
+  const back = nav.section === 'drive' && !searching && nav.folderId
+    ? { label: parentCrumb?.name ?? rootLabel, go: () => setNav({ section: 'drive', folderId: parentCrumb?.id ?? null }) }
+    : null
+  const openOptions = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    openMenu({ x: rect.right - 232, y: rect.bottom + 6 }, optionsEntries())
+  }
+  const navBar = <header data-scrolled={scrolled || undefined} className="vz-navbar sticky top-0 z-30 border-b backdrop-blur-xl backdrop-saturate-150">
+    <div className="relative flex h-12 items-center gap-1 px-1.5">
+      {back
+        ? <button onClick={back.go} className="flex h-11 min-w-0 max-w-[34%] items-center text-[#ff5c35] active:opacity-50" aria-label={`Vissza: ${back.label}`}>
+          <ChevronLeft className="size-7 shrink-0" strokeWidth={2.25} /><span className="-ml-0.5 truncate text-[1.0625rem]">{back.label}</span>
+        </button>
+        : <span className="flex h-11 items-center pl-2.5"><Logo className="h-[18px]" /></span>}
+      <p className="vz-navtitle pointer-events-none absolute left-1/2 max-w-[42%] -translate-x-1/2 truncate text-[1.0625rem] font-semibold" aria-hidden>{sectionTitle}</p>
+      <button onClick={openOptions} aria-label="Nézet, rendezés és továbbiak" className="ml-auto flex size-11 items-center justify-center rounded-full text-[#ff5c35] active:opacity-50">
+        <span className="flex size-[1.875rem] items-center justify-center rounded-full bg-[#ff5c351f]"><MoreHorizontal className="size-[1.125rem]" strokeWidth={2.25} /></span>
+      </button>
+    </div>
+  </header>
+
+  const activeTab: Tab = drawer || summary.kind !== 'drive' || nav.section === 'shared' || nav.section === 'activity' ? 'more' : nav.section
+  const onTab = (tab: Tab) => {
+    if (tab === 'more') { setDrawer(true); return }
+    // Tapping the open tab again goes back to its top level, like a native app.
+    if (tab === activeTab && summary.kind === 'drive') {
+      if (tab === 'drive' && (nav.folderId || searching)) setNav({ section: 'drive', folderId: null })
+      else window.scrollTo({ top: 0, behavior: 'smooth' })
+      return
+    }
+    const drive = spaces.find((item) => item.kind === 'drive')
+    if (summary.kind !== 'drive' && drive) onSpace(drive.token, { section: tab, folderId: null }); else setNav({ section: tab, folderId: null })
+  }
+
   return <div className="flex min-h-dvh bg-[#0c0e11] text-[#f1f1ec]">
-    {/* Sidebar: fixed on desktop, drawer on mobile */}
+    {/* Sidebar: fixed on desktop, drawer on phones and tablets ("Továbbiak") */}
     <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-[#ffffff0d] bg-[#0c0e11] lg:block">{sidebar}</aside>
     {drawer && <div className="fixed inset-0 z-50 touch-none overscroll-none lg:hidden" role="dialog" aria-modal="true" aria-label="Navigáció">
-      <button aria-label="Bezárás" onClick={() => setDrawer(false)} className="absolute inset-0 bg-black/60" />
-      <aside className="absolute inset-y-0 left-0 w-[min(18rem,85vw)] touch-pan-y overflow-y-auto overscroll-contain border-r border-[#ffffff12] bg-[#0c0e11] shadow-2xl">{sidebar}</aside>
+      <button aria-label="Bezárás" onClick={() => setDrawer(false)} className="vz-drawer-backdrop absolute inset-0 bg-black/60" />
+      <aside className="vz-drawer absolute inset-y-0 left-0 w-[min(18rem,85vw)] touch-pan-y overflow-y-auto overscroll-contain border-r border-[#ffffff12] bg-[#0c0e11] shadow-2xl">{sidebar}</aside>
     </div>}
 
     <main className="min-w-0 flex-1" data-details={details || undefined} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
-      {/* Top bar */}
-      <header className="sticky top-0 z-30 border-b border-[#ffffff0d] bg-[#0c0e11]/90 backdrop-blur-xl">
-        <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-10">
-          <button onClick={() => setDrawer(true)} aria-label="Menü" className="flex size-10 items-center justify-center rounded-[4px] text-[#a8aeb2] hover:bg-[#ffffff0a] lg:hidden"><Menu className="size-5" /></button>
-          {search}
-          <button onClick={() => setDialog({ type: 'shortcuts' })} aria-label="Billentyűparancsok" title="Billentyűparancsok (?)"
-            className="ml-auto hidden size-10 items-center justify-center rounded-[6px] text-[#7d878e] transition hover:bg-[#ffffff0a] hover:text-[#f1f1ec] [@media(hover:hover)]:flex">
-            <Keyboard className="size-[18px]" strokeWidth={1.75} />
-          </button>
-        </div>
-      </header>
+      {phone ? navBar
+        : <header className="sticky top-0 z-30 border-b border-[#ffffff0d] bg-[#0c0e11]/90 backdrop-blur-xl">
+          <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-10">
+            {search}
+            <button onClick={() => setDialog({ type: 'shortcuts' })} aria-label="Billentyűparancsok" title="Billentyűparancsok (?)"
+              className="ml-auto hidden size-10 items-center justify-center rounded-[6px] text-[#7d878e] transition hover:bg-[#ffffff0a] hover:text-[#f1f1ec] [@media(hover:hover)]:flex">
+              <Keyboard className="size-[18px]" strokeWidth={1.75} />
+            </button>
+          </div>
+        </header>}
 
-      <div className="px-4 pb-32 pt-8 sm:px-6 lg:px-10 lg:pt-12">
+      <div className="px-4 pb-[calc(8rem+var(--vz-tabbar))] pt-1 sm:px-6 md:pt-8 lg:px-10 lg:pt-12">
         {/* Heading */}
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        {phone ? <div>
+          {summary.kind === 'vault' && <p className="vz-eyebrow mt-1">Védett mappa</p>}
+          <h1 ref={titleRef} className="vz-title truncate pb-1 text-[2.125rem] leading-[1.15]">{sectionTitle}</h1>
+          <div className="mt-2.5 flex">{search}</div>
+        </div>
+        : <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
             {summary.kind === 'vault' && <p className="vz-eyebrow mb-3">Védett mappa</p>}
             <h1 className="vz-title truncate text-[clamp(2rem,4.2vw,3.4rem)]">{sectionTitle}</h1>
@@ -857,23 +981,25 @@ export function DriveWorkspace(props: Props) {
               <button onClick={() => fileInput.current?.click()} className="vz-btn vz-btn-orange hidden sm:inline-flex"><Upload className="size-4" /> Feltöltés</button>
             </>}
           </div>
-        </div>
+        </div>}
 
         {nav.section === 'activity' ? <ActivityView notify={notify} /> : nav.section === 'shared' ? linksPage : filesPanel}
       </div>
 
-      {/* Mobile create button */}
-      {!inTrash && nav.section !== 'shared' && nav.section !== 'activity' && <button aria-label="Új" tabIndex={count > 0 ? -1 : undefined} aria-hidden={count > 0 || undefined}
-        data-away={count > 0 || undefined} style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
-        className="vz-fab fixed bottom-6 right-5 z-30 flex size-14 items-center justify-center rounded-full bg-[#ff5c35] text-[#1c1612] shadow-[0_12px_40px_-8px_#ff5c3580] sm:hidden"
-        onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); openMenu({ x: rect.right - 230, y: rect.top - 190 }, createEntries) }}>
+      {/* Phone create button, above the tab bar */}
+      {!inTrash && nav.section !== 'shared' && nav.section !== 'activity' && <button aria-label="Új" tabIndex={selecting ? -1 : undefined} aria-hidden={selecting || undefined}
+        data-away={selecting || undefined}
+        className="vz-fab fixed right-4 z-30 flex size-14 items-center justify-center rounded-full bg-[#ff5c35] text-[#1c1612] shadow-[0_12px_40px_-8px_#ff5c3580] sm:hidden"
+        onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); openMenu({ x: rect.right - 230, y: rect.top - 190 }, createEntries, { title: `Új elem ide: ${sectionTitle}` }) }}>
         <Plus className="size-6" strokeWidth={2.25} />
       </button>}
     </main>
-    {/* Details: docked on wide screens, sliding sheet on smaller ones */}
+    {/* Details: docked on wide screens, side sheet on tablets, bottom sheet on phones */}
     {details && <aside aria-label="Részletek" className="vz-details sticky top-0 hidden h-dvh w-80 shrink-0 border-l border-[#ffffff0d] bg-[#0e1014] xl:block">{detailsPanel}</aside>}
-    {details && <div className="fixed inset-y-0 right-0 z-[55] w-[min(20rem,90vw)] border-l border-[#ffffff12] bg-[#0e1014] shadow-[0_0_60px_#000] xl:hidden vz-details-sheet">{detailsPanel}</div>}
+    {details && phone && <button aria-label="Részletek bezárása" tabIndex={-1} onClick={() => setDetails(false)} className="vz-sheet-backdrop fixed inset-0 z-[55] bg-black/55" />}
+    {details && <div className="vz-details-sheet fixed z-[55] overflow-hidden bg-[#0e1014] shadow-[0_0_60px_#000] max-md:inset-x-0 max-md:bottom-0 max-md:h-[min(86dvh,46rem)] max-md:rounded-t-[20px] max-md:border-t max-md:border-[#ffffff17] md:inset-y-0 md:right-0 md:w-[min(20rem,90vw)] md:border-l md:border-[#ffffff12] xl:hidden">{detailsPanel}</div>}
 
+    <TabBar active={activeTab} hidden={selecting || Boolean(viewerId) || Boolean(dialog)} onTab={onTab} />
     <input ref={fileInput} type="file" multiple className="sr-only" tabIndex={-1} onChange={(event) => { pickInto(event.target.files, false); event.target.value = '' }} />
     <input ref={folderInput} type="file" multiple className="sr-only" tabIndex={-1} {...{ webkitdirectory: '', directory: '' }}
       onChange={(event) => { pickInto(event.target.files, true); event.target.value = '' }} />
@@ -889,9 +1015,9 @@ export function DriveWorkspace(props: Props) {
       onResume={space.resumeUpload} onPauseAll={space.pauseAll} onResumeAll={space.resumeAll} onCancelAll={space.cancelAll}
       onReselect={(id) => { reselectTarget.current = id; reselectInput.current?.click() }}
       onClearFinished={() => space.queue.forEach((item) => space.cancelUpload(item.id))} />
-    <ContextMenu at={menu?.at ?? null} entries={menu?.entries ?? []} onClose={() => setMenu(null)} />
+    <ContextMenu at={menu?.at ?? null} entries={menu?.entries ?? []} header={menu?.header} onClose={closeMenu} />
     {selectionBar}
-    <Toast toast={toast} raised={count > 0} />
+    <Toast toast={toast} raised={selecting} />
     {peek && <Peek key={peek.file.id} file={peek.file} anchor={peek.anchor} pointerX={peek.x} />}
     {cut.length > 0 && <style>{`${cut.map((key) => `[data-key="${CSS.escape(key)}"]`).join(',')}{opacity:.45}`}</style>}
     {pointer.marquee && <div className="vz-marquee" style={pointer.marquee} />}

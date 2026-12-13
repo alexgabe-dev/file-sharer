@@ -27,9 +27,9 @@ export function shortcutGroups(K: Keys, mac: boolean): ShortcutGroup[] {
   ]
 }
 
-export function ToolbarButton({ icon: Icon, label, onClick, danger = false, className = '' }: { icon: typeof Download; label: string; onClick: (event: React.MouseEvent<HTMLButtonElement>) => void; danger?: boolean; className?: string }) {
+export function ToolbarButton({ icon: Icon, label, onClick, danger = false, disabled = false, className = '' }: { icon: typeof Download; label: string; onClick: (event: React.MouseEvent<HTMLButtonElement>) => void; danger?: boolean; disabled?: boolean; className?: string }) {
   const tone = danger ? 'text-[#ff7a6b] hover:bg-[#ff5c351f]' : 'text-[#d9dee1] hover:bg-[#ffffff0d] hover:text-[#ff5c35]'
-  return <button onClick={onClick} title={label} aria-label={label} className={`${className} flex size-10 shrink-0 items-center justify-center rounded-full transition sm:size-9 ${tone}`}>
+  return <button onClick={onClick} title={label} aria-label={label} disabled={disabled} className={`${className} flex size-10 shrink-0 items-center justify-center rounded-full transition active:scale-90 disabled:pointer-events-none disabled:opacity-35 sm:size-9 ${tone}`}>
     <Icon className="size-[18px]" strokeWidth={1.75} />
   </button>
 }

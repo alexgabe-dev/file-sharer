@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, ChevronDown, Clock, HardDrive, History, Link2, Lock, Loader2, LogOut, Pause, Play, Plus, RotateCcw, CircleX, Settings2, Star, Trash2, LockOpen, X } from 'lucide-react'
+import { AlertCircle, Check, ChevronDown, Clock, LayoutGrid, HardDrive, History, Link2, Lock, Loader2, LogOut, Pause, Play, Plus, RotateCcw, CircleX, Settings2, Star, Trash2, LockOpen, X } from 'lucide-react'
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
@@ -123,10 +123,10 @@ export function UploadPanel({ preparing, items, onCancel, onRetry, onPause, onRe
   const remaining = total - done
   const eta = rate > 0 && active > 0 ? remaining / rate : 0
   const status = (item: UploadItem) => ({ queued: 'Várakozik', preparing: 'Előkészítés', uploading: `${item.progress}%`, paused: 'Szüneteltetve', finalizing: 'Véglegesítés', processing: 'Feldolgozás', complete: 'Kész', failed: 'Sikertelen', cancelled: 'Megszakítva', reselect: 'Válaszd ki újra' }[item.status])
-  const iconButton = 'flex size-7 items-center justify-center rounded-[4px] text-[#92969b] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]'
-  return <section aria-label="Feltöltések" className="vz-panel vz-upload-panel fixed bottom-4 right-4 z-40 w-[min(380px,calc(100vw-2rem))] overflow-hidden">
+  const iconButton = 'flex size-9 sm:size-7 items-center justify-center rounded-[4px] text-[#92969b] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]'
+  return <section aria-label="Feltöltések" className="vz-panel vz-upload-panel fixed right-2 z-40 w-[min(380px,calc(100vw-1rem))] overflow-hidden sm:right-4">
     <header className="vz-bar flex items-center gap-3 px-4 py-2.5">
-      <div className="min-w-0 flex-1"><p className="truncate text-sm">{items.length === 0 ? preparing : title}</p>{(eta > 0 || (preparing && items.length > 0)) && <p className="truncate text-[0.6875rem] tabular-nums text-[#7d878e]">{[preparing && items.length > 0 ? preparing : null, eta > 0 ? `${formatBytes(rate)}/s · ${formatEta(eta)}` : null].filter(Boolean).join(' · ')}</p>}</div>
+      <div className="min-w-0 flex-1" onClick={() => setCollapsed((value) => !value)}><p className="truncate text-sm">{items.length === 0 ? preparing : title}</p>{(eta > 0 || (preparing && items.length > 0)) && <p className="truncate text-[0.6875rem] tabular-nums text-[#7d878e]">{[preparing && items.length > 0 ? preparing : null, eta > 0 ? `${formatBytes(rate)}/s · ${formatEta(eta)}` : null].filter(Boolean).join(' · ')}</p>}</div>
       {preparing && <Loader2 aria-hidden className="size-4 shrink-0 animate-spin text-[#ff5c35]" />}
       {uploading ? <button onClick={onPauseAll} aria-label="Összes szüneteltetése" title="Összes szüneteltetése" className={iconButton}><Pause className="size-3.5" /></button> : paused > 0 ? <button onClick={onResumeAll} aria-label="Összes folytatása" title="Összes folytatása" className={iconButton}><Play className="size-3.5" /></button> : null}
       {(active > 0 || paused > 0 || Boolean(preparing)) && <button onClick={onCancelAll} aria-label="Összes feltöltés megszakítása" title="Összes feltöltés megszakítása" className={`${iconButton} hover:!text-[#ff5c35]`}><CircleX className="size-4" /></button>}
@@ -150,21 +150,31 @@ export function UploadPanel({ preparing, items, onCancel, onRetry, onPause, onRe
 }
 
 // ---- One shared context menu (positioned at a point, clamped to the viewport) ----
+// On a phone the same entries open as an action sheet from the bottom edge, with big touch rows.
 
-export type MenuEntry = { label: string; icon?: typeof HardDrive; onSelect: () => void; danger?: boolean; shortcut?: string } | 'separator'
+export type MenuEntry = { label: string; icon?: typeof HardDrive; onSelect: () => void; danger?: boolean; shortcut?: string; checked?: boolean; hint?: string } | 'separator'
+export type MenuHeader = { title: string; subtitle?: string; icon?: ReactNode }
 
-export function ContextMenu({ at, entries, onClose }: { at: { x: number; y: number; above?: boolean } | null; entries: MenuEntry[]; onClose: () => void }) {
+const SHEET_QUERY = '(max-width: 767px)'
+
+export function ContextMenu({ at, entries, header, onClose }: { at: { x: number; y: number; above?: boolean } | null; entries: MenuEntry[]; header?: MenuHeader; onClose: () => void }) {
+  const [sheet, setSheet] = useState(false)
+  useLayoutEffect(() => { if (at) setSheet(window.matchMedia(SHEET_QUERY).matches) }, [at])
+  if (!at) return null
+  return sheet ? <ActionSheet entries={entries} header={header} onClose={onClose} /> : <PopoverMenu at={at} entries={entries} onClose={onClose} />
+}
+
+function PopoverMenu({ at, entries, onClose }: { at: { x: number; y: number; above?: boolean }; entries: MenuEntry[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
   useLayoutEffect(() => {
-    if (!at || !ref.current) return
+    if (!ref.current) return
     const width = ref.current.offsetWidth
     const height = ref.current.offsetHeight
     setPosition({ left: Math.max(8, Math.min(at.x, window.innerWidth - width - 8)), top: Math.max(8, Math.min(at.above ? at.y - height : at.y, window.innerHeight - height - 8)) })
     ref.current.querySelector<HTMLButtonElement>('button')?.focus()
   }, [at])
   useEffect(() => {
-    if (!at) return
     const close = (event: Event) => { if (!(event.target instanceof Node && ref.current?.contains(event.target))) onClose() }
     const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); onClose() }
@@ -180,19 +190,118 @@ export function ContextMenu({ at, entries, onClose }: { at: { x: number; y: numb
     window.addEventListener('resize', onClose)
     window.addEventListener('scroll', onClose, true)
     return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('keydown', keys, true); window.removeEventListener('resize', onClose); window.removeEventListener('scroll', onClose, true) }
-  }, [at, onClose])
-  if (!at) return null
+  }, [onClose])
   return <div ref={ref} role="menu" className="drive-menu fixed z-[70] min-w-56 rounded-[10px] border p-1.5 shadow-[0_20px_60px_-15px_#000]" style={position}>
     {entries.map((entry, index) => entry === 'separator' ? <div key={`sep-${index}`} className="my-1.5 h-px bg-[#ffffff12]" /> : <button key={entry.label} role="menuitem" onClick={() => { onClose(); entry.onSelect() }} className={`flex w-full items-center gap-3 rounded-[6px] px-3 py-2 text-left text-sm outline-none transition focus:bg-[#ff5c3517] ${entry.danger ? 'text-[#ff7a6b]' : 'text-[#d9dee1] focus:text-[#f1f1ec]'}`}>
-      {entry.icon ? <entry.icon className="size-4 shrink-0 opacity-80" strokeWidth={1.75} /> : <span className="size-4" />}<span className="flex-1">{entry.label}</span>{entry.shortcut && <kbd className="[@media(hover:none)]:hidden font-mono text-[0.6875rem] text-[#7d878e]">{entry.shortcut}</kbd>}
+      {entry.icon ? <entry.icon className="size-4 shrink-0 opacity-80" strokeWidth={1.75} /> : <span className="size-4" />}<span className="flex-1">{entry.label}</span>
+      {entry.hint && <span className="text-xs text-[#92969b]">{entry.hint}</span>}
+      {entry.checked && <Check className="size-4 text-[#ff5c35]" strokeWidth={2.25} aria-label="kiválasztva" />}
+      {entry.shortcut && <kbd className="[@media(hover:none)]:hidden font-mono text-[0.6875rem] text-[#7d878e]">{entry.shortcut}</kbd>}
     </button>)}
   </div>
+}
+
+/** Keeps the page behind an overlay still (iOS otherwise scrolls it through the backdrop). */
+export function useScrollLock(active = true) {
+  useEffect(() => {
+    if (!active) return
+    const root = document.documentElement
+    const previous = [root.style.overflow, document.body.style.overflow]
+    root.style.overflow = 'hidden'
+    document.body.style.overflow = 'hidden'
+    return () => { [root.style.overflow, document.body.style.overflow] = previous }
+  }, [active])
+}
+
+/** Bottom action sheet: grouped rows, a separate cancel button, swipe down or tap outside to close. */
+function ActionSheet({ entries, header, onClose }: { entries: MenuEntry[]; header?: MenuHeader; onClose: () => void }) {
+  const [closing, setClosing] = useState<null | (() => void)>(null)
+  const [drag, setDrag] = useState(0)
+  const start = useRef<number | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  useScrollLock()
+  // Leave with the slide-down animation, then run the chosen action.
+  const dismiss = (then?: () => void) => { if (!closing) setClosing(() => () => { onClose(); then?.() }) }
+  useEffect(() => {
+    if (!closing) return
+    const timer = window.setTimeout(closing, 200)
+    return () => window.clearTimeout(timer)
+  }, [closing])
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); onClose() } }
+    window.addEventListener('keydown', keys, true)
+    window.addEventListener('resize', onClose)
+    return () => { window.removeEventListener('keydown', keys, true); window.removeEventListener('resize', onClose) }
+  }, [onClose])
+  useEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
+  // Separators split the entries into iOS-style groups.
+  const groups = entries.reduce<Array<Exclude<MenuEntry, 'separator'>[]>>((all, entry) => {
+    if (entry === 'separator') { if (all[all.length - 1].length) all.push([]) } else all[all.length - 1].push(entry)
+    return all
+  }, [[]]).filter((group) => group.length > 0)
+  const row = 'flex min-h-[3rem] w-full items-center gap-3.5 px-4 text-left text-[1.03125rem] outline-none transition-colors active:bg-[#ffffff12] focus-visible:bg-[#ffffff0d]'
+  return <div className="fixed inset-0 z-[70]" data-closing={closing ? '' : undefined}>
+    <button aria-label="Bezárás" tabIndex={-1} onClick={() => dismiss()} className="vz-sheet-backdrop absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
+    <div ref={panel} role="menu" tabIndex={-1} aria-label={header?.title ?? 'Műveletek'}
+      className="vz-action-sheet absolute inset-x-0 bottom-0 mx-auto flex max-h-[92dvh] max-w-lg flex-col px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] outline-none"
+      style={drag ? { transform: `translateY(${drag}px)`, transition: 'none' } : undefined}
+      onPointerDown={(event) => { if (event.pointerType !== 'mouse' && (list.current?.scrollTop ?? 0) <= 0) start.current = event.clientY }}
+      onPointerMove={(event) => { if (start.current !== null) setDrag(Math.max(0, event.clientY - start.current)) }}
+      onPointerUp={() => { if (start.current === null) return; start.current = null; if (drag > 90) dismiss(); setDrag(0) }}
+      onPointerCancel={() => { start.current = null; setDrag(0) }}>
+      <div className="mx-auto mb-2 mt-1 h-[5px] w-9 shrink-0 rounded-full bg-[#ffffff40]" aria-hidden />
+      <div ref={list} className="min-h-0 overflow-y-auto overscroll-contain rounded-[14px] bg-[#1b1f26]">
+        {header && <div className="flex items-center gap-3 border-b border-[#ffffff12] px-4 py-3">
+          {header.icon}
+          <div className="min-w-0 flex-1"><p className="truncate text-[0.9375rem] font-medium text-[#f1f1ec]">{header.title}</p>{header.subtitle && <p className="truncate text-[0.8125rem] text-[#92969b]">{header.subtitle}</p>}</div>
+        </div>}
+        {groups.map((group, groupIndex) => <div key={groupIndex} className={groupIndex > 0 ? 'border-t-[6px] border-[#12151a]' : ''}>
+          {group.map((entry, index) => <button key={entry.label} role="menuitem" onClick={() => dismiss(entry.onSelect)}
+            className={`${row} ${index > 0 ? 'shadow-[inset_0_1px_0_#ffffff0f]' : ''} ${entry.danger ? 'text-[#ff6b5e]' : 'text-[#eef1f2]'}`}>
+            {entry.icon ? <entry.icon className={`size-[1.3rem] shrink-0 ${entry.danger ? '' : entry.checked ? 'text-[#ff5c35]' : 'text-[#a8aeb2]'}`} strokeWidth={1.75} /> : <span className="size-[1.3rem]" />}
+            <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+            {entry.hint && <span className="text-[0.9375rem] text-[#92969b]">{entry.hint}</span>}
+            {entry.checked && <Check className="size-5 shrink-0 text-[#ff5c35]" strokeWidth={2.25} aria-label="kiválasztva" />}
+          </button>)}
+        </div>)}
+      </div>
+      <button onClick={() => dismiss()} className="mt-2 flex min-h-[3.25rem] w-full shrink-0 items-center justify-center rounded-[14px] bg-[#1b1f26] text-[1.0625rem] font-semibold text-[#ff5c35] outline-none active:bg-[#252a33]">Mégse</button>
+    </div>
+  </div>
+}
+
+// ---- Phone / tablet tab bar ----------------------------------------------------
+
+export type Tab = 'drive' | 'recent' | 'starred' | 'trash' | 'more'
+const tabs: Array<{ id: Tab; label: string; icon: typeof HardDrive }> = [
+  { id: 'drive', label: 'Meghajtó', icon: HardDrive },
+  { id: 'recent', label: 'Legutóbbi', icon: Clock },
+  { id: 'starred', label: 'Csillagos', icon: Star },
+  { id: 'trash', label: 'Kuka', icon: Trash2 },
+  { id: 'more', label: 'Továbbiak', icon: LayoutGrid },
+]
+
+export function TabBar({ active, hidden, onTab }: { active: Tab; hidden?: boolean; onTab: (tab: Tab) => void }) {
+  return <nav aria-label="Fő navigáció" data-hidden={hidden || undefined} inert={hidden || undefined}
+    className="vz-tabbar fixed inset-x-0 bottom-0 z-40 border-t border-[#ffffff12] bg-[#0c0e11]/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl backdrop-saturate-150 lg:hidden">
+    <div className="mx-auto flex h-[3.25rem] max-w-xl items-stretch">
+      {tabs.map((tab) => {
+        const current = tab.id === active
+        return <button key={tab.id} onClick={() => onTab(tab.id)} aria-current={current ? 'page' : undefined}
+          className={`flex flex-1 flex-col items-center justify-center gap-[3px] pt-1 text-[0.625rem] font-medium tracking-[0.01em] transition-colors active:opacity-60 ${current ? 'text-[#ff5c35]' : 'text-[#8b9399]'}`}>
+          <tab.icon className="size-[1.375rem]" strokeWidth={current ? 2.1 : 1.6} aria-hidden />
+          {tab.label}
+        </button>
+      })}
+    </div>
+  </nav>
 }
 
 export type ToastState = { message: string; tone?: 'error'; action?: { label: string; onClick: () => void } }
 
 export function Toast({ toast, raised = false }: { toast: ToastState | null; raised?: boolean }) {
-  return <div role="status" aria-live="polite" className={`fixed left-1/2 z-[70] -translate-x-1/2 transition-[bottom] ${raised ? 'bottom-[5.5rem]' : 'bottom-6'}`}>
+  return <div role="status" aria-live="polite" data-raised={raised || undefined} className="vz-toast fixed left-1/2 z-[70] w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 transition-[bottom] duration-300">
     {toast && <div key={toast.message} className="toast-pop flex items-center gap-3 rounded-[6px] border border-[#ffffff1a] bg-[#161a20] py-2 pl-4 pr-2 text-sm text-[#f1f1ec] shadow-[0_18px_50px_-20px_#000]">
       {toast.tone === 'error' ? <AlertCircle className="size-4 shrink-0 text-[#ff6b5e]" /> : <span className="inline-block size-1.5 shrink-0 rounded-full bg-[#4fbf8b]" />}
       <span className="py-0.5 pr-2">{toast.message}</span>

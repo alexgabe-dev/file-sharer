@@ -47,7 +47,8 @@ export function withTransition(update: () => void) {
 }
 
 export function useMediaQuery(query: string) {
-  const [matches, setMatches] = useState(false)
+  // The workspace only renders in the browser, so the first paint already uses the right layout.
+  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches)
   useEffect(() => {
     const list = window.matchMedia(query)
     setMatches(list.matches)
