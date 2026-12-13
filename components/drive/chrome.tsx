@@ -244,7 +244,7 @@ function ActionSheet({ entries, header, onClose }: { entries: MenuEntry[]; heade
   return <div className="fixed inset-0 z-[70]" data-closing={closing ? '' : undefined}>
     <button aria-label="Bezárás" tabIndex={-1} onClick={() => dismiss()} className="vz-sheet-backdrop absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
     <div ref={panel} role="menu" tabIndex={-1} aria-label={header?.title ?? 'Műveletek'}
-      className="vz-action-sheet absolute inset-x-0 bottom-0 mx-auto flex max-h-[92dvh] max-w-lg flex-col px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] outline-none"
+      className="vz-action-sheet absolute inset-x-0 bottom-0 mx-auto flex max-h-[92dvh] max-w-lg flex-col px-2 pb-[max(0.5rem,var(--sab))] outline-none"
       style={drag ? { transform: `translateY(${drag}px)`, transition: 'none' } : undefined}
       onPointerDown={(event) => { if (event.pointerType !== 'mouse' && (list.current?.scrollTop ?? 0) <= 0) start.current = event.clientY }}
       onPointerMove={(event) => { if (start.current !== null) setDrag(Math.max(0, event.clientY - start.current)) }}
@@ -284,7 +284,7 @@ const tabs: Array<{ id: Tab; label: string; icon: typeof HardDrive }> = [
 
 export function TabBar({ active, hidden, onTab }: { active: Tab; hidden?: boolean; onTab: (tab: Tab) => void }) {
   return <nav aria-label="Fő navigáció" data-hidden={hidden || undefined} inert={hidden || undefined}
-    className="vz-tabbar fixed inset-x-0 bottom-0 z-40 border-t border-[#ffffff12] bg-[#0c0e11]/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl backdrop-saturate-150 lg:hidden">
+    className="vz-tabbar fixed inset-x-0 bottom-0 z-40 border-t border-[#ffffff12] bg-[#0c0e11]/85 pb-[var(--sab)] backdrop-blur-xl backdrop-saturate-150 lg:hidden">
     <div className="mx-auto flex h-[3.25rem] max-w-xl items-stretch">
       {tabs.map((tab) => {
         const current = tab.id === active

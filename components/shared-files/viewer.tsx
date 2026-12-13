@@ -143,7 +143,7 @@ export function FileViewer({ file, onClose, onShare, onDownload, onPrevious, onN
   const transition = dragging ? 'none' : settling ? `transform ${SETTLE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)` : 'none'
 
   return <div role="dialog" aria-modal="true" aria-label={file.name} className="vz-quicklook fixed inset-0 z-50 flex h-dvh flex-col bg-primary text-primary-foreground">
-    <div className="flex min-h-16 shrink-0 items-center justify-between border-b border-primary-foreground/10 px-4 pt-[env(safe-area-inset-top)] sm:px-8">
+    <div className="flex min-h-16 shrink-0 items-center justify-between border-b border-primary-foreground/10 px-4 pt-[var(--sat)] sm:px-8">
       <button autoFocus onClick={onClose} className="inline-flex min-h-10 items-center gap-2 text-sm text-primary-foreground/80"><ArrowLeft className="size-4" /> <span className="hidden sm:inline">{labels.back}</span></button>
       <div className="flex min-w-0 items-center gap-2"><span className="truncate text-sm font-medium">{file.name}</span>{position && <span className="shrink-0 text-xs tabular-nums text-primary-foreground/50">{position.index + 1} / {position.total}</span>}</div>
       <div className="flex items-center gap-1">

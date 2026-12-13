@@ -352,14 +352,14 @@ html.vz .vz-motifs svg:first-child path:nth-child(3) { opacity: 0.2; }
 /* ---- Phone & tablet: app-like chrome ----------------------------------------------
    Bottom tab bar under lg; everything that floats at the bottom edge sits above it. */
 html.vz { --vz-tabbar: 0px; --vz-ease-sheet: cubic-bezier(.32,.72,0,1); }
-@media (max-width: 1023px) { html.vz { --vz-tabbar: calc(3.25rem + env(safe-area-inset-bottom)); } }
+@media (max-width: 1023px) { html.vz { --vz-tabbar: calc(3.25rem + var(--sab)); } }
 
 .vz-tabbar { transition: transform .32s var(--vz-ease-sheet), opacity .2s ease; }
 .vz-tabbar[data-hidden] { transform: translateY(100%); opacity: 0; pointer-events: none; }
 
 .vz-toast { bottom: calc(var(--vz-tabbar) + .875rem); }
 @media (min-width: 1024px) { .vz-toast { bottom: 1.5rem; } .vz-toast[data-raised] { bottom: 5.5rem; } }
-@media (max-width: 1023px) { .vz-toast[data-raised] { bottom: calc(4.5rem + env(safe-area-inset-bottom)); } }
+@media (max-width: 1023px) { .vz-toast[data-raised] { bottom: calc(4.5rem + var(--sab)); } }
 .vz-upload-panel { bottom: calc(var(--vz-tabbar) + .5rem); }
 @media (min-width: 1024px) { .vz-upload-panel { bottom: 1rem; } }
 .vz-fab { bottom: calc(var(--vz-tabbar) + 1rem); }
@@ -390,7 +390,7 @@ html.vz { --vz-tabbar: 0px; --vz-ease-sheet: cubic-bezier(.32,.72,0,1); }
   .vz-modal[data-sheet] {
     left: 0; right: 0; top: auto; bottom: 0; width: 100%; max-width: none; translate: none;
     max-height: 92dvh; border-radius: 20px 20px 0 0; border-bottom: 0;
-    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+    padding-bottom: max(1.5rem, var(--sab));
     animation: vz-sheet-up .45s var(--vz-ease-sheet) both;
   }
   .vz-modal[data-sheet][data-ending-style] { animation: vz-sheet-down .2s cubic-bezier(.4,0,1,1) both; }
@@ -417,3 +417,40 @@ html.vz { --vz-tabbar: 0px; --vz-ease-sheet: cubic-bezier(.32,.72,0,1); }
   .vz-action-sheet, .vz-sheet-backdrop, .vz-drawer, .vz-drawer-backdrop, .vz-modal[data-sheet], .vz-details-sheet { animation: none !important; }
   .vz-tabbar, .vz-navtitle { transition: none; }
 }
+
+/* ---- Edge to edge (viewport-fit=cover) ----------------------------------------------
+   The page fills the whole screen, under the notch / Dynamic Island and the home indicator.
+   Content keeps clear of them with the safe-area insets; a blurred strip sits under the status bar. */
+:root { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); }
+html.vz body { padding: var(--sat) var(--sar) var(--sab) var(--sal); }
+html.vz body::before {
+  content: ''; position: fixed; inset: 0 0 auto; z-index: 45; height: var(--sat); pointer-events: none;
+  background: color-mix(in oklab, #0c0e11 82%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5);
+}
+/* Full-height screens fit between the insets instead of scrolling by their height. */
+html.vz .min-h-dvh { min-height: calc(100dvh - var(--sat) - var(--sab)); }
+/* Sticky bars stop below the status bar. */
+html.vz .vz-stick { top: var(--sat); }
+html.vz .vz-stick-under { top: calc(4rem + var(--sat)); }
+html.vz .vz-full-height { height: calc(100dvh - var(--sat) - var(--sab)); }
+/* Fixed layers reach the screen edges themselves, so they add the insets. */
+html.vz .vz-quicklook { padding: 0 var(--sar) var(--sab) var(--sal); }
+html.vz .vz-tabbar > div, html.vz .vz-selbar > div { padding-left: max(.5rem, var(--sal)); padding-right: max(.5rem, var(--sar)); }
+html.vz .vz-action-sheet { padding-left: max(.5rem, var(--sal)); padding-right: max(.5rem, var(--sar)); }
+html.vz .vz-drawer { padding-top: var(--sat); padding-bottom: var(--sab); padding-left: var(--sal); }
+html.vz .vz-details-sheet { padding-bottom: var(--sab); }
+@media (min-width: 768px) { html.vz .vz-details-sheet { padding-top: var(--sat); padding-right: var(--sar); } }
+html.vz .vz-fab { right: calc(1rem + var(--sar)); }
+html.vz .vz-upload-panel { right: calc(.5rem + var(--sar)); }
+@media (min-width: 640px) { html.vz .vz-upload-panel { right: calc(1rem + var(--sar)); } }
+@media (min-width: 1024px) {
+  html.vz .vz-toast { bottom: calc(1.5rem + var(--sab)); }
+  html.vz .vz-toast[data-raised] { bottom: calc(5.5rem + var(--sab)); }
+  html.vz .vz-upload-panel { bottom: calc(1rem + var(--sab)); }
+}
+html.vz .vz-selbar.bottom-5 { bottom: calc(1.25rem + var(--sab)); }
+/* Centred dialogs stay inside the safe area. */
+html.vz .vz-modal:not([data-sheet]) { max-height: calc(100dvh - var(--sat) - var(--sab) - 2rem); }
+@media (min-width: 768px) { html.vz .vz-modal[data-sheet] { max-height: calc(100dvh - var(--sat) - var(--sab) - 2rem); } }
+@media (max-width: 767px) { html.vz .vz-modal[data-sheet] { max-height: calc(100dvh - var(--sat) - .75rem); padding-left: max(1.5rem, var(--sal)); padding-right: max(1.5rem, var(--sar)); } }
+html.vz .vz-action-sheet { max-height: calc(100dvh - var(--sat) - .75rem); }

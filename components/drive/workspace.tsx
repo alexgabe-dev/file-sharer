@@ -754,7 +754,7 @@ export function DriveWorkspace(props: Props) {
   const dropLabel = dropKey && dropKey !== 'root' ? folderById.get(dropKey.slice(2))?.name : currentFolder?.name ?? 'meghajtó'
   const filesPanel = <section aria-label="Fájlok" className={`vz-panel vz-files relative mt-4 md:mt-8 ${selecting ? 'mb-20' : ''}`}>
     {/* Window bar + column header stay visible while scrolling long lists. On a phone the "…" sheet has these. */}
-    <div className="sticky top-16 z-20 rounded-t-[12px] bg-[#111419] max-md:hidden">
+    <div className="vz-stick-under sticky top-16 z-20 rounded-t-[12px] bg-[#111419] max-md:hidden">
       <div className="vz-bar flex items-center gap-4 rounded-t-[12px] px-3.5 py-2.5">
         <nav aria-label="Elérési út" className="vz-path flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-2 py-1 [scrollbar-width:none]">{breadcrumbs}</nav>
         <button onClick={() => setDetails((value) => !value)} aria-label="Részletek" title="Részletek (I)" aria-pressed={details}
@@ -820,7 +820,7 @@ export function DriveWorkspace(props: Props) {
   </>
   const selectionBar = selecting && !viewerId && !dialog && !(phone && details) && (phone
     // Phone: a toolbar docked to the bottom edge, in place of the tab bar.
-    ? <div role="toolbar" aria-label="Kijelölt elemek" className="vz-selbar fixed inset-x-0 bottom-0 z-[60] border-t border-[#ffffff12] bg-[#12151a]/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl backdrop-saturate-150">
+    ? <div role="toolbar" aria-label="Kijelölt elemek" className="vz-selbar fixed inset-x-0 bottom-0 z-[60] border-t border-[#ffffff12] bg-[#12151a]/90 pb-[var(--sab)] backdrop-blur-xl backdrop-saturate-150">
       <div className="flex h-[3.25rem] items-center gap-0.5 px-2">
         <button onClick={clearSelection} className="h-10 shrink-0 rounded-full px-3 text-[0.9375rem] font-semibold text-[#ff5c35] active:opacity-60">Kész</button>
         <span className="min-w-0 flex-1 truncate text-center text-[0.8125rem] tabular-nums text-[#a8aeb2]">{none ? 'Koppints az elemekre' : <><span className="font-medium text-[#f1f1ec]">{count}</span> kijelölve</>}</span>
@@ -910,7 +910,7 @@ export function DriveWorkspace(props: Props) {
     const rect = event.currentTarget.getBoundingClientRect()
     openMenu({ x: rect.right - 232, y: rect.bottom + 6 }, optionsEntries())
   }
-  const navBar = <header data-scrolled={scrolled || undefined} className="vz-navbar sticky top-0 z-30 border-b backdrop-blur-xl backdrop-saturate-150">
+  const navBar = <header data-scrolled={scrolled || undefined} className="vz-navbar vz-stick sticky top-0 z-30 border-b backdrop-blur-xl backdrop-saturate-150">
     <div className="relative flex h-12 items-center gap-1 px-1.5">
       {back
         ? <button onClick={back.go} className="flex h-11 min-w-0 max-w-[34%] items-center text-[#ff5c35] active:opacity-50" aria-label={`Vissza: ${back.label}`}>
@@ -939,7 +939,7 @@ export function DriveWorkspace(props: Props) {
 
   return <div className="flex min-h-dvh bg-[#0c0e11] text-[#f1f1ec]">
     {/* Sidebar: fixed on desktop, drawer on phones and tablets ("Továbbiak") */}
-    <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-[#ffffff0d] bg-[#0c0e11] lg:block">{sidebar}</aside>
+    <aside className="vz-stick vz-full-height sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-[#ffffff0d] bg-[#0c0e11] lg:block">{sidebar}</aside>
     {drawer && <div className="fixed inset-0 z-50 touch-none overscroll-none lg:hidden" role="dialog" aria-modal="true" aria-label="Navigáció">
       <button aria-label="Bezárás" onClick={() => setDrawer(false)} className="vz-drawer-backdrop absolute inset-0 bg-black/60" />
       <aside className="vz-drawer absolute inset-y-0 left-0 w-[min(18rem,85vw)] touch-pan-y overflow-y-auto overscroll-contain border-r border-[#ffffff12] bg-[#0c0e11] shadow-2xl">{sidebar}</aside>
@@ -947,7 +947,7 @@ export function DriveWorkspace(props: Props) {
 
     <main className="min-w-0 flex-1" data-details={details || undefined} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       {phone ? navBar
-        : <header className="sticky top-0 z-30 border-b border-[#ffffff0d] bg-[#0c0e11]/90 backdrop-blur-xl">
+        : <header className="vz-stick sticky top-0 z-30 border-b border-[#ffffff0d] bg-[#0c0e11]/90 backdrop-blur-xl">
           <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-10">
             {search}
             <button onClick={() => setDialog({ type: 'shortcuts' })} aria-label="Billentyűparancsok" title="Billentyűparancsok (?)"
@@ -995,7 +995,7 @@ export function DriveWorkspace(props: Props) {
       </button>}
     </main>
     {/* Details: docked on wide screens, side sheet on tablets, bottom sheet on phones */}
-    {details && <aside aria-label="Részletek" className="vz-details sticky top-0 hidden h-dvh w-80 shrink-0 border-l border-[#ffffff0d] bg-[#0e1014] xl:block">{detailsPanel}</aside>}
+    {details && <aside aria-label="Részletek" className="vz-details vz-stick vz-full-height sticky top-0 hidden h-dvh w-80 shrink-0 border-l border-[#ffffff0d] bg-[#0e1014] xl:block">{detailsPanel}</aside>}
     {details && phone && <button aria-label="Részletek bezárása" tabIndex={-1} onClick={() => setDetails(false)} className="vz-sheet-backdrop fixed inset-0 z-[55] bg-black/55" />}
     {details && <div className="vz-details-sheet fixed z-[55] overflow-hidden bg-[#0e1014] shadow-[0_0_60px_#000] max-md:inset-x-0 max-md:bottom-0 max-md:h-[min(86dvh,46rem)] max-md:rounded-t-[20px] max-md:border-t max-md:border-[#ffffff17] md:inset-y-0 md:right-0 md:w-[min(20rem,90vw)] md:border-l md:border-[#ffffff12] xl:hidden">{detailsPanel}</div>}
 

@@ -12,7 +12,8 @@ export const metadata: Metadata = DRIVE_MODE
       robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false, noimageindex: true } },
       icons: { icon: '/vizitor-icon.svg', apple: '/apple-touch-icon.png' },
       // Added to the iPhone home screen: the vizitor icon and a short name under it.
-      other: { 'apple-mobile-web-app-title': 'tárhely' },
+      // Home screen app: full screen, the content runs under a see-through status bar (safe areas in globals.css).
+      appleWebApp: { capable: true, title: 'tárhely', statusBarStyle: 'black-translucent' },
       referrer: 'no-referrer',
     }
   : {
@@ -22,7 +23,7 @@ export const metadata: Metadata = DRIVE_MODE
     }
 
 export const viewport: Viewport = DRIVE_MODE
-  ? { colorScheme: 'dark', themeColor: '#0c0e11', userScalable: true }
+  ? { colorScheme: 'dark', themeColor: '#0c0e11', userScalable: true, viewportFit: 'cover' }
   : { colorScheme: 'light dark', themeColor: '#f8f7f3', userScalable: true }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
