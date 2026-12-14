@@ -1,7 +1,7 @@
 'use client'
 
 import { Dialog } from '@base-ui/react/dialog'
-import { AlertTriangle, Check, ChevronRight, Copy, HardDrive, Inbox, Link2, Loader2, Lock, LockOpen, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Copy, Download, HardDrive, Inbox, Link2, Loader2, Lock, LockOpen, ShieldAlert, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Folder } from '@/lib/files/types'
 import { FolderGlyph } from './file-icon'
@@ -166,6 +166,7 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
   const [days, setDays] = useState<number | null>(7)
   const [password, setPassword] = useState('')
   const [allowDownload, setAllowDownload] = useState(true)
+  const [allowUpload, setAllowUpload] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
@@ -173,7 +174,7 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
   useEffect(() => {
     if (!open || !target) return
     let active = true
-    setLinks(null); setPassword(''); setDays(7); setAllowDownload(true); setError('')
+    setLinks(null); setPassword(''); setDays(7); setAllowDownload(true); setAllowUpload(false); setError('')
     listShares(spaceToken).then((all) => { if (active) setLinks(all.filter((link) => link.targetId === target.id)) }).catch(() => { if (active) { setLinks([]); setError('A linkek nem tölthetők be.') } })
     return () => { active = false }
   }, [open, target, spaceToken])
@@ -190,7 +191,7 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
     if (!target) return
     setBusy(true); setError('')
     try {
-      const { share } = await createShare(spaceToken, target.kind === 'file' ? { fileId: target.id } : { folderId: target.id }, { expiresInDays: days, password: password || null, allowDownload })
+      const { share } = await createShare(spaceToken, target.kind === 'file' ? { fileId: target.id } : { folderId: target.id }, { expiresInDays: days, password: password || null, allowDownload, ...(target.kind === 'folder' ? { allowUpload } : {}) })
       setLinks((current) => [share, ...(current ?? [])])
       setPassword('')
       await copy(share)
@@ -221,7 +222,15 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
           <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={4} placeholder="Nincs jelszó" className="mt-1.5 h-10 w-full rounded-[6px] border border-input bg-[#0c0e11] px-2.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" />
         </label>
       </div>
-      <label className="mt-3 flex items-center gap-2.5 text-sm"><input type="checkbox" checked={allowDownload} onChange={(event) => setAllowDownload(event.target.checked)} className="size-4 accent-[var(--accent)]" /> Letöltés engedélyezése</label>
+      <fieldset className="mt-4">
+        <legend className="text-xs font-medium text-muted-foreground">Mit tehetnek a link birtokosai?</legend>
+        <p className="mt-1.5 text-xs text-muted-foreground">Megnézni mindig meg tudják.</p>
+        <div className="mt-2 divide-y divide-border overflow-hidden rounded-[8px] border border-border bg-[#0c0e11]">
+          <PermissionToggle checked={allowDownload} onChange={setAllowDownload} icon={<Download className="size-4" />} title="Letöltés engedélyezése" hint="Az eredeti fájlokat és a ZIP-et is letölthetik." />
+          {target?.kind === 'folder' && <PermissionToggle checked={allowUpload} onChange={setAllowUpload} icon={<Upload className="size-4" />} title="Feltöltés engedélyezése" hint="Fájlokat tölthetnek fel ebbe a mappába és az almappáiba. Törölni, átnevezni vagy felülírni semmit nem tudnak." />}
+        </div>
+        {allowUpload && target?.kind === 'folder' && !password && <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-[#f2b36b]"><ShieldAlert className="mt-px size-3.5 shrink-0" />Feltöltést engedő linkhez érdemes jelszót és lejáratot adni: aki a linket megkapja, a tárhelyedre tölthet fel.</p>}
+      </fieldset>
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
       <button onClick={create} disabled={busy || (password.length > 0 && password.length < 4)} className={`${primaryButton} mt-4 w-full`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Link2 className="size-4" />}Link létrehozása</button>
     </div>
@@ -238,13 +247,25 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
           <span>{formatExpiry(link.expiresAt)}</span>
           {link.hasPassword && <span className="inline-flex items-center gap-1"><Lock className="size-3" /> Jelszóval védett</span>}
           <span>{link.accessCount} megnyitás</span>
-          <label className="ml-auto inline-flex items-center gap-1.5"><input type="checkbox" checked={link.allowDownload} onChange={(event) => patch(link, { allowDownload: event.target.checked })} className="size-3.5 accent-[var(--accent)]" /> Letölthető</label>
+          {link.allowUpload && <span className="inline-flex items-center gap-1"><Upload className="size-3" /> {link.uploadCount} feltöltés</span>}
+          <span className="ml-auto inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+            <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={link.allowDownload} onChange={(event) => patch(link, { allowDownload: event.target.checked })} className="size-3.5 accent-[var(--accent)]" /> Letölthető</label>
+            {link.kind === 'folder' && <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={link.allowUpload} onChange={(event) => patch(link, { allowUpload: event.target.checked })} className="size-3.5 accent-[var(--accent)]" /> Feltölthető</label>}
+          </span>
           {link.hasPassword && <button onClick={() => patch(link, { password: null })} className="underline-offset-2 hover:underline">Jelszó törlése</button>}
         </div>
       </li>)}</ul>}
     </div>
     <div className="mt-6 flex justify-end"><Dialog.Close className={secondaryButton}>Kész</Dialog.Close></div>
   </Modal>
+}
+
+function PermissionToggle({ checked, onChange, icon, title, hint }: { checked: boolean; onChange: (value: boolean) => void; icon: ReactNode; title: string; hint: string }) {
+  return <label className="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-[#ffffff05]">
+    <span className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[6px] ${checked ? 'bg-[#ff5c351f] text-accent' : 'bg-secondary text-muted-foreground'}`}>{icon}</span>
+    <span className="min-w-0 flex-1"><span className="block text-sm text-foreground">{title}</span><span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{hint}</span></span>
+    <input type="checkbox" role="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} className="vz-switch mt-1 shrink-0" />
+  </label>
 }
 
 export type ShortcutGroup = { title: string; items: Array<[keys: string[], label: string]> }

@@ -8,7 +8,7 @@ export type ActivityAction =
   | 'vault_create' | 'vault_update' | 'vault_delete' | 'vault_unlock_failed'
   | 'second_factor_failed' | 'passkey_add' | 'passkey_remove'
 
-export type Actor = { actor: 'owner' | 'member' | 'request' | 'anonymous'; name?: string | null; sessionId?: string | null }
+export type Actor = { actor: 'owner' | 'member' | 'request' | 'share' | 'anonymous'; name?: string | null; sessionId?: string | null }
 
 export type ActivityEntry = { action: ActivityAction; spaceId?: string | null; target?: string | null; detail?: string | null; count?: number }
 

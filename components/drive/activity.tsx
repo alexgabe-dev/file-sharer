@@ -43,7 +43,7 @@ function describe(entry: ActivityEntry): { title: string; note?: string; icon: t
     case 'login_failed': return { title: `Sikertelen bejelentkezés${many ? ` (${entry.count}×)` : ''}`, icon: AlertTriangle, tone: 'warn' }
     case 'logout': return { title: 'Kijelentkezés', icon: LogOut }
     case 'session_revoked': return { title: many ? `${entry.count} eszköz kijelentkeztetve` : 'Egy eszköz kijelentkeztetve', icon: LogOut }
-    case 'upload': return { title: many ? `${entry.count.toLocaleString('hu-HU')} fájl feltöltve` : `Feltöltve: ${quote(entry.target)}`, note: entry.detail ? `a ${quote(entry.detail)} fájlkérő linken` : many && entry.target ? `utoljára: ${entry.target}` : undefined, icon: Upload }
+    case 'upload': return { title: many ? `${entry.count.toLocaleString('hu-HU')} fájl feltöltve` : `Feltöltve: ${quote(entry.target)}`, note: entry.detail ? (entry.actor === 'share' ? `megosztó linken, a(z) ${quote(entry.detail)} mappába` : `a ${quote(entry.detail)} fájlkérő linken`) : many && entry.target ? `utoljára: ${entry.target}` : undefined, icon: Upload }
     case 'folder_create': return many
       ? { title: `${entry.count.toLocaleString('hu-HU')} új mappa`, note: [entry.target ? `köztük: ${quote(entry.target)}` : null, entry.detail ? `ebben: ${entry.detail}` : null].filter(Boolean).join(' · ') || undefined, icon: FolderPlus }
       : { title: `Új mappa: ${quote(entry.target)}`, note: entry.detail ? `ebben: ${entry.detail}` : undefined, icon: FolderPlus }
@@ -67,7 +67,7 @@ function describe(entry: ActivityEntry): { title: string; note?: string; icon: t
 function actorLabel(entry: ActivityEntry) {
   if (entry.actor === 'owner') return entry.current ? 'Te, ezen az eszközön' : 'Te'
   if (entry.actor === 'member') return 'Közös jelszóval'
-  if (entry.actor === 'request') return entry.actorName ? entry.actorName : 'Névtelen feltöltő'
+  if (entry.actor === 'request' || entry.actor === 'share') return entry.actorName ? entry.actorName : 'Névtelen feltöltő'
   return 'Ismeretlen'
 }
 
@@ -146,7 +146,7 @@ export function ActivityView({ notify }: { notify: (message: string) => void }) 
               <div className="min-w-0 flex-1">
                 <p className="text-sm leading-6 text-[#eef1f2] [overflow-wrap:anywhere]">{title}{where && <span className="text-[#7d878e]"> · {entry.space?.locked ? `zárt védett mappa (${where})` : where}</span>}</p>
                 {note && <p className="text-xs leading-5 text-[#9aa4aa] [overflow-wrap:anywhere]">{note}</p>}
-                <p className="text-xs leading-5 text-[#6b747b]">{actorLabel(entry)} · {entry.count > 1 && entry.startedAt !== entry.at ? `${time.format(new Date(entry.startedAt))}–${time.format(new Date(entry.at))}` : time.format(new Date(entry.at))}{entry.device ? ` · ${entry.device.browser}, ${entry.device.os}` : ''}{(entry.action === 'login' || entry.action === 'login_failed' || entry.action === 'second_factor_failed' || entry.actor === 'request') && entry.ip ? ` · ${entry.ip}` : ''}</p>
+                <p className="text-xs leading-5 text-[#6b747b]">{actorLabel(entry)} · {entry.count > 1 && entry.startedAt !== entry.at ? `${time.format(new Date(entry.startedAt))}–${time.format(new Date(entry.at))}` : time.format(new Date(entry.at))}{entry.device ? ` · ${entry.device.browser}, ${entry.device.os}` : ''}{(entry.action === 'login' || entry.action === 'login_failed' || entry.action === 'second_factor_failed' || entry.actor === 'request' || entry.actor === 'share') && entry.ip ? ` · ${entry.ip}` : ''}</p>
               </div>
             </li>
           })}</ul>

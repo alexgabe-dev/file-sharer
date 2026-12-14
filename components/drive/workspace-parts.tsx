@@ -97,7 +97,7 @@ export function SharedLinks({ shares, fileById, folderById, pathOf, onCopy, onRe
         const place = link.kind === 'folder' ? pathOf(folder?.parentId ?? null) : pathOf(file && file.folderId !== 'all' ? file.folderId : null)
         return <LinkRow key={link.id} mono name={link.targetName} expiresAt={link.expiresAt}
           icon={link.kind === 'folder' ? <FolderGlyph className="h-[27px] w-[34px]" /> : <FileGlyph name={link.targetName} mimeType={file?.mimeType} />}
-          note={<>{place}{link.hasPassword && ' · jelszóval'}{!link.allowDownload && ' · letöltés tiltva'}</>}
+          note={<>{place}{link.hasPassword && ' · jelszóval'}{!link.allowDownload && ' · letöltés tiltva'}{link.allowUpload && ` · feltöltés engedélyezve${link.uploadCount ? ` (${link.uploadCount})` : ''}`}</>}
           stat={`${link.accessCount}× megnyitva`} statTitle={lastUsed(link.lastAccessedAt)}
           onOpen={() => onOpen(link)} onCopy={() => onCopy(link)} onRevoke={() => onRevoke(link)} />
       })}</ul>}

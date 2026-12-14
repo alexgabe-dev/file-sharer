@@ -454,3 +454,17 @@ html.vz .vz-modal:not([data-sheet]) { max-height: calc(100dvh - var(--sat) - var
 @media (min-width: 768px) { html.vz .vz-modal[data-sheet] { max-height: calc(100dvh - var(--sat) - var(--sab) - 2rem); } }
 @media (max-width: 767px) { html.vz .vz-modal[data-sheet] { max-height: calc(100dvh - var(--sat) - .75rem); padding-left: max(1.5rem, var(--sal)); padding-right: max(1.5rem, var(--sar)); } }
 html.vz .vz-action-sheet { max-height: calc(100dvh - var(--sat) - .75rem); }
+
+/* ---- Switch: a checkbox that looks like an iOS toggle ----------------------- */
+.vz-switch {
+  appearance: none; -webkit-appearance: none; position: relative; width: 2.25rem; height: 1.375rem; border-radius: 999px; cursor: pointer;
+  background: #2a3038; box-shadow: inset 0 0 0 1px #ffffff12; transition: background-color .2s ease;
+}
+.vz-switch::after {
+  content: ''; position: absolute; top: .1875rem; left: .1875rem; width: 1rem; height: 1rem; border-radius: 999px; background: #fff;
+  box-shadow: 0 1px 3px #0006; transition: transform .22s cubic-bezier(.3, .7, .4, 1);
+}
+.vz-switch:checked { background: var(--accent); }
+.vz-switch:checked::after { transform: translateX(.875rem); }
+.vz-switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .vz-switch, .vz-switch::after { transition: none; } }

@@ -116,6 +116,8 @@ export function registerRequestRoutes(app: FastifyInstance, ctx: RequestContext)
     const row = (db.prepare(`${SELECT} WHERE token = ?`).get(token) as RequestRow | undefined) ?? bySuffix(token)
     if (!row || row.revoked_at || (row.expires_at && Date.parse(row.expires_at) < Date.now())) throw new ApiError(404, 'REQUEST_NOT_FOUND', 'This link has expired or does not exist.')
     if (!db.prepare('SELECT 1 FROM shared_spaces WHERE id = ?').get(row.space_id)) throw new ApiError(404, 'REQUEST_NOT_FOUND', 'This link has expired or does not exist.')
+    // Its folder was trashed: the link stops working rather than dropping files into the drive root.
+    if (row.folder_id && !db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL').get(row.folder_id)) throw new ApiError(404, 'REQUEST_NOT_FOUND', 'This link has expired or does not exist.')
     return row
   }
   // Readable links: only the code at the end matters, so a retyped or shortened title still opens it.
@@ -155,8 +157,7 @@ export function registerRequestRoutes(app: FastifyInstance, ctx: RequestContext)
     if (!granted(request, row)) throw new ApiError(401, 'REQUEST_PASSWORD_REQUIRED', 'This link is password protected.')
     const rawName = (request.body as { uploaderName?: unknown } | undefined)?.uploaderName
     const uploaderName = typeof rawName === 'string' ? rawName.trim().replace(/\s+/g, ' ').slice(0, 80) || null : null
-    const folderAlive = row.folder_id ? Boolean(db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL').get(row.folder_id)) : false
-    return { id: row.space_id, folderInternalId: folderAlive ? row.folder_id : null, requestId: row.id, uploaderName, imagesOnly: Boolean(row.images_only) }
+    return { id: row.space_id, folderInternalId: row.folder_id, requestId: row.id, uploaderName, imagesOnly: Boolean(row.images_only) }
   })
 }
 

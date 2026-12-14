@@ -1,9 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { useParams } from 'next/navigation'
-import { Download } from 'lucide-react'
-import { ApiError } from '@/lib/api/client'
+import { Download, Pause, Play, Upload } from 'lucide-react'
+import { ApiError, SHARE_TOKEN_PREFIX } from '@/lib/api/client'
 import { getPublicShare, publicContentUrl, publicPreviewUrl, publicThumbnailUrl, publicZipUrl, unlockPublicShare, type PublicShare, type PublicShareFile } from '@/lib/drive/api'
 import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive/format'
 import type { Folder, SharedFile } from '@/lib/files/types'
@@ -13,6 +13,9 @@ import { FileViewer } from '@/components/shared-files/viewer'
 import { Logo } from '@/components/drive/chrome'
 import { PasswordScreen } from '@/components/drive/drive-root'
 import { FileCard, FolderCard } from '@/components/drive/items'
+import { droppedFiles, GuestUploadList, useGuestUploads } from '@/components/drive/guest-uploads'
+
+const NAME_KEY = 'vz-guest-name'
 
 const VIEWER_THEME = { '--primary': '#0c0e11', '--primary-foreground': '#f1f1ec' } as CSSProperties
 const VIEWER_LABELS = { back: 'Vissza', copyLink: 'Link', download: 'Letöltés', downloadFile: 'Fájl letöltése', close: 'Bezárás', previous: 'Előző', next: 'Következő', unavailable: 'Nincs előnézet' }
@@ -60,14 +63,31 @@ export default function SharePage() {
   }, [])
   const [viewerId, setViewerId] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
     try { setData(await getPublicShare(token)); setState('ready') } catch (error) {
       if (error instanceof ApiError && error.status === 401) setState('password')
       else if (error instanceof ApiError && (error.status === 404 || error.status === 410)) setState('gone')
-      else setState('error')
+      else if (!quiet) setState('error')
     }
   }, [token])
   useEffect(() => { void load() }, [load])
+
+  // ---- Uploads (only when the owner opened the link for it) ----
+  const [uploaderName, setUploaderName] = useState('')
+  useEffect(() => { try { setUploaderName(window.localStorage.getItem(NAME_KEY) ?? '') } catch { /* private mode */ } }, [])
+  const nameRef = useRef('')
+  nameRef.current = uploaderName
+  // New files show up in the listing shortly after they land (one refresh per burst).
+  const refreshTimer = useRef<number | undefined>(undefined)
+  const uploads = useGuestUploads({
+    token: `${SHARE_TOKEN_PREFIX}${token}`,
+    uploaderName: () => nameRef.current,
+    onUploaded: () => { window.clearTimeout(refreshTimer.current); refreshTimer.current = window.setTimeout(() => void load(true), 700) },
+  })
+  useEffect(() => () => window.clearTimeout(refreshTimer.current), [])
+  const picker = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
+  const [notice, setNotice] = useState('')
 
   const allowDownload = Boolean(data?.share.allowDownload)
   const files = useMemo(() => {
@@ -87,6 +107,28 @@ export default function SharePage() {
     return out
   }, [current, folderById, rootId])
 
+  const allowUpload = Boolean(data?.share.allowUpload && data.share.kind === 'folder')
+  const currentName = current ? folderById.get(current)?.name ?? data?.share.name ?? '' : data?.share.name ?? ''
+  const maxFileBytes = data?.share.maxFileBytes ?? Infinity
+  const addUploads = (list: File[]) => {
+    if (!allowUpload || list.length === 0) return
+    try { window.localStorage.setItem(NAME_KEY, nameRef.current.trim()) } catch { /* private mode */ }
+    uploads.add(list, { folderId: current, folderName: currentName }, (file) => file.size > maxFileBytes ? `A fájl nagyobb, mint ${formatBytes(maxFileBytes)}.` : null)
+  }
+  const onDrop = (event: DragEvent) => {
+    event.preventDefault()
+    setDragging(false)
+    if (!allowUpload) return
+    const { files: dropped, skippedFolders } = droppedFiles(event.dataTransfer)
+    setNotice(skippedFolders > 0 ? 'Mappát nem lehet feltölteni, csak fájlokat: nyisd meg a mappát, és a benne lévő fájlokat húzd ide.' : '')
+    addUploads(dropped)
+  }
+  const dragEvents = allowUpload ? {
+    onDragOver: (event: DragEvent) => { if (Array.from(event.dataTransfer.types).includes('Files')) { event.preventDefault(); setDragging(true) } },
+    onDragLeave: (event: DragEvent) => { if (!event.relatedTarget || !(event.currentTarget as Node).contains(event.relatedTarget as Node)) setDragging(false) },
+    onDrop,
+  } : {}
+
   const pageTitle = data ? (trail.length > 0 ? trail[trail.length - 1].name : data.share.name) : null
   useEffect(() => { if (pageTitle) document.title = `${pageTitle} – vizitor tárhely` }, [pageTitle])
 
@@ -98,7 +140,7 @@ export default function SharePage() {
   const viewerIndex = viewerId ? shownFiles.findIndex((file) => file.id === viewerId) : -1
   const viewerFile = viewerIndex >= 0 ? shownFiles[viewerIndex] : null
 
-  return <main className="min-h-dvh bg-[#0c0e11] text-[#f1f1ec]">
+  return <main className="min-h-dvh bg-[#0c0e11] text-[#f1f1ec]" {...dragEvents}>
     <header className="mx-auto flex h-20 max-w-6xl items-center justify-between px-5 sm:px-8"><Logo /></header>
     <div className="mx-auto max-w-6xl px-5 pb-24 pt-6 sm:px-8 sm:pt-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -106,8 +148,41 @@ export default function SharePage() {
           {data.share.expiresAt && <p className="vz-eyebrow mb-3">{formatExpiry(data.share.expiresAt)}</p>}
           <h1 className="vz-title truncate text-[clamp(2rem,5vw,3.25rem)]">{trail.length > 0 ? trail[trail.length - 1].name : data.share.name}</h1>
         </div>
-        {allowDownload && <button onClick={() => single ? downloadFile(single) : zip(publicZipUrl(token))} className="vz-btn vz-btn-orange"><Download className="size-4" /> {single ? `Letöltés · ${formatBytes(single.sizeBytes)}` : 'Letöltés ZIP-ben'}</button>}
+        {(allowDownload || allowUpload) && <div className="flex flex-wrap gap-2 max-sm:w-full [&>*]:max-sm:flex-1">
+          {allowUpload && <button onClick={() => picker.current?.click()} className={`vz-btn ${allowDownload ? 'vz-btn-ghost' : 'vz-btn-orange'}`}><Upload className="size-4" /> Feltöltés</button>}
+          {allowDownload && <button onClick={() => single ? downloadFile(single) : zip(publicZipUrl(token))} className="vz-btn vz-btn-orange"><Download className="size-4" /> {single ? `Letöltés · ${formatBytes(single.sizeBytes)}` : 'Letöltés ZIP-ben'}</button>}
+        </div>}
       </div>
+
+      {allowUpload && <section aria-label="Feltöltés" className="mt-8 rounded-[12px] border border-[#ffffff12] bg-[#111419] p-4 sm:p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
+          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#ff5c351f] text-[#ff5c35]"><Upload className="size-[18px]" /></span>
+            <div className="min-w-0">
+              <p className="text-[0.9375rem] leading-6">Feltöltés ide: <span className="font-medium text-white">{currentName}</span></p>
+              <p className="text-[0.8125rem] leading-5 text-[#7d878e]"><span className="hidden sm:inline">Húzd a fájlokat bárhová az oldalon, vagy </span><button onClick={() => picker.current?.click()} className="text-[#ff5c35] underline-offset-2 hover:underline sm:lowercase">Válaszd ki őket</button>{Number.isFinite(maxFileBytes) && ` · legfeljebb ${formatBytes(maxFileBytes)} fájlonként`}</p>
+            </div>
+          </div>
+          <label className="block text-xs font-medium text-[#9aa4aa] sm:w-64">A neved <span className="text-[#6b747b]">(nem kötelező)</span>
+            <input value={uploaderName} onChange={(event) => setUploaderName(event.target.value)} maxLength={80} autoComplete="name" placeholder="Hogy tudják, kitől jött" className="mt-1.5 h-10 w-full rounded-[6px] border border-[#ffffff1a] bg-[#0c0e11] px-3 text-sm text-[#f1f1ec] outline-none transition placeholder:text-[#5c656c] focus:border-[#ff5c3580]" />
+          </label>
+        </div>
+        <input ref={picker} type="file" multiple hidden onChange={(event) => { if (event.target.files) addUploads(Array.from(event.target.files)); event.target.value = '' }} />
+        {notice && <p role="status" className="mt-3 text-xs text-[#f2b36b]">{notice}</p>}
+        {uploads.items.length > 0 && <div className="mt-4 border-t border-[#ffffff0d] pt-4">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <p className="text-sm text-[#c9ced1]" aria-live="polite">{uploads.pending === 0 && uploads.done > 0 ? <span className="text-[#4fbf8b]">{uploads.failed === 0 ? 'Minden fájl feltöltve.' : `${uploads.done} fájl feltöltve.`}</span> : `${uploads.done} / ${uploads.done + uploads.pending} feltöltve`}</p>
+            <div className="flex items-center gap-4">
+              {uploads.active && (uploads.active.status === 'paused'
+                ? <button onClick={() => uploads.resume(uploads.active!.id)} className="inline-flex items-center gap-1.5 text-sm text-[#ff5c35]"><Play className="size-3.5" /> Folytatás</button>
+                : <button onClick={() => uploads.pause(uploads.active!.id)} className="inline-flex items-center gap-1.5 text-sm text-[#9aa4aa] hover:text-[#f1f1ec]"><Pause className="size-3.5" /> Szünet</button>)}
+              {uploads.done > 0 && <button onClick={uploads.clearFinished} className="text-sm text-[#9aa4aa] hover:text-[#f1f1ec]">Kész elemek elrejtése</button>}
+            </div>
+          </div>
+          <GuestUploadList items={uploads.items} onRetry={uploads.retry} onRemove={uploads.remove} showTarget />
+        </div>}
+        <p className="mt-4 text-xs leading-5 text-[#6b747b]">Amit feltöltesz, a mappa tulajdonosa és mindenki látja, akinél ez a link megvan. Feltöltés után nem tudod törölni vagy átnevezni; azonos nevű fájl nem íródik felül.</p>
+      </section>}
 
       {single ? <button onClick={() => setViewerId(single.id)} className="vz-panel mt-8 block w-full overflow-hidden text-left">
         <div className="vz-bar flex items-center gap-4 px-3.5 py-2.5"><span className="vz-path min-w-0 flex-1 truncate px-3 py-1">{single.name}</span></div>
@@ -127,13 +202,21 @@ export default function SharePage() {
           if (!key) return
           if (key.startsWith('d:')) setFolderId(key.slice(2)); else setViewerId(key.slice(2))
         }}>
-          {shownFolders.length === 0 && shownFiles.length === 0 && <p className="py-20 text-center text-sm text-[#92969b]">Üres mappa</p>}
+          {shownFolders.length === 0 && shownFiles.length === 0 && <p className="py-20 text-center text-sm text-[#92969b]">{allowUpload ? 'Üres mappa. Húzz ide fájlokat, vagy használd a Feltöltés gombot.' : 'Üres mappa'}</p>}
           {shownFolders.length > 0 && <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">{shownFolders.map((folder) => <FolderCard key={folder.id} folder={folder} selected={false} draggable={false} />)}</div>}
           {shownFiles.length > 0 && <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={false} draggable={false} />)}</div>}
         </div>
         <div className="rounded-b-[12px] border-t border-[#ffffff0d] bg-[#161a20] px-4 py-2 text-xs text-[#7d878e]">{shownFolders.length > 0 && `${shownFolders.length} mappa · `}{shownFiles.length} fájl</div>
       </section>}
     </div>
+
+    {dragging && <div aria-hidden className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#0c0e11cc] p-6 backdrop-blur-sm">
+      <div className="flex w-full max-w-lg flex-col items-center gap-3 rounded-[18px] border-2 border-dashed border-[#ff5c35] bg-[#ff5c350d] px-6 py-14 text-center">
+        <span className="flex size-14 items-center justify-center rounded-full bg-[#ff5c351f] text-[#ff5c35]"><Upload className="size-6" /></span>
+        <p className="text-lg">Engedd el a feltöltéshez</p>
+        <p className="text-sm text-[#9aa4aa]">ide: {currentName}</p>
+      </div>
+    </div>}
 
     {viewerFile && <div style={VIEWER_THEME}><FileViewer file={viewerFile} labels={VIEWER_LABELS} meta={`${formatBytes(viewerFile.sizeBytes)} · ${formatDate(viewerFile.updatedAt ?? viewerFile.uploadedAt)}`} hideShare hideDownload={!allowDownload} onClose={() => setViewerId(null)} onShare={() => {}} onDownload={() => { if (allowDownload) downloadFile(viewerFile) }}
       hasPrevious={viewerIndex > 0} hasNext={viewerIndex < shownFiles.length - 1} previousFile={shownFiles[viewerIndex - 1]} nextFile={shownFiles[viewerIndex + 1]}

@@ -5,9 +5,9 @@ export type SpaceSummary = { token: string; name: string; kind: 'drive' | 'vault
 export type Usage = { usedBytes: number; fileCount: number; trashBytes: number; trashCount: number; quotaBytes: number; maxFiles: number; maxUploadBytes: number; total?: { usedBytes: number; fileCount: number; trashBytes: number; diskFreeBytes: number | null } | null }
 export type ShareLink = {
   id: string; token: string; kind: 'file' | 'folder'; targetId: string | null; targetName: string
-  hasPassword: boolean; allowDownload: boolean; expiresAt: string | null; createdAt: string; accessCount: number; lastAccessedAt: string | null
+  hasPassword: boolean; allowDownload: boolean; allowUpload: boolean; uploadCount: number; lastUploadAt: string | null; expiresAt: string | null; createdAt: string; accessCount: number; lastAccessedAt: string | null
 }
-export type ShareOptions = { expiresInDays?: number | null; password?: string | null; allowDownload?: boolean }
+export type ShareOptions = { expiresInDays?: number | null; password?: string | null; allowDownload?: boolean; allowUpload?: boolean }
 
 const space = (token: string) => `/api/v1/spaces/${encodeURIComponent(token)}`
 
@@ -53,7 +53,7 @@ export const shareUrl = (shareToken: string) => `${typeof window === 'undefined'
 export type PublicShareFile = Omit<ApiFile, 'slug' | 'starred' | 'deletedAt'>
 export type PublicShareFolder = { id: string; name: string; parentId: string | null }
 export type PublicShare = {
-  share: { name: string; kind: 'file' | 'folder'; allowDownload: boolean; expiresAt: string | null; rootFolderId?: string }
+  share: { name: string; kind: 'file' | 'folder'; allowDownload: boolean; allowUpload: boolean; expiresAt: string | null; rootFolderId?: string; maxFileBytes?: number; chunkSizeBytes?: number }
   file?: PublicShareFile
   folders?: PublicShareFolder[]
   files?: PublicShareFile[]
@@ -85,7 +85,7 @@ export const unlockPublicRequest = (requestToken: string, password: string) => a
 // ---- Activity log and signed-in devices (owner) ------------------------------------
 export type Device = { browser: string; os: string; mobile: boolean }
 export type ActivityEntry = {
-  id: number; at: string; startedAt: string; actor: 'owner' | 'member' | 'request' | 'anonymous'; actorName: string | null
+  id: number; at: string; startedAt: string; actor: 'owner' | 'member' | 'request' | 'share' | 'anonymous'; actorName: string | null
   action: string; target: string | null; detail: string | null; count: number
   space: { name: string | null; kind: string | null; token: string | null; locked: boolean } | null
   device: Device | null; ip: string | null; current: boolean

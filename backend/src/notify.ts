@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type Database from 'better-sqlite3'
 
 /** One upload burst by someone other than the owner, waiting to be e-mailed. */
-export type DigestItem = { id: number; actor: 'request' | 'member'; name: string | null; count: number; requestTitle: string | null; spaceName: string | null; spaceKind: string | null; startedAt: string; at: string }
+export type DigestItem = { id: number; actor: 'request' | 'share' | 'member'; name: string | null; count: number; requestTitle: string | null; spaceName: string | null; spaceKind: string | null; startedAt: string; at: string }
 export type Mail = { subject: string; text: string; html: string }
 export type SendMail = (mail: Mail, idempotencyKey: string) => Promise<void>
 
@@ -10,20 +10,20 @@ export type SendMail = (mail: Mail, idempotencyKey: string) => Promise<void>
 export function pendingDigest(db: Database.Database, now: number, quietMs: number): DigestItem[] {
   const cutoff = new Date(now - quietMs).toISOString()
   // Older than two days and still unsent (mail was down): drop rather than send stale news.
-  db.prepare("UPDATE activity_log SET notified_at = ? WHERE notified_at IS NULL AND action = 'upload' AND actor IN ('request', 'member') AND at < ?").run(new Date(now).toISOString(), new Date(now - 2 * 86400_000).toISOString())
+  db.prepare("UPDATE activity_log SET notified_at = ? WHERE notified_at IS NULL AND action = 'upload' AND actor IN ('request', 'share', 'member') AND at < ?").run(new Date(now).toISOString(), new Date(now - 2 * 86400_000).toISOString())
   return (db.prepare(`SELECT a.id, a.actor, a.actor_name AS name, a.count, a.detail AS requestTitle, s.name AS spaceName, s.kind AS spaceKind, a.started_at AS startedAt, a.at
     FROM activity_log a LEFT JOIN shared_spaces s ON s.id = a.space_id
-    WHERE a.notified_at IS NULL AND a.action = 'upload' AND a.actor IN ('request', 'member') AND a.at < ? ORDER BY a.id`).all(cutoff) as DigestItem[])
+    WHERE a.notified_at IS NULL AND a.action = 'upload' AND a.actor IN ('request', 'share', 'member') AND a.at < ? ORDER BY a.id`).all(cutoff) as DigestItem[])
 }
 
 const hu = new Intl.DateTimeFormat('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Budapest' })
 const hm = new Intl.DateTimeFormat('hu-HU', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Budapest' })
 const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] as string)
 
-const who = (item: DigestItem) => item.actor === 'request' ? (item.name?.trim() || 'Valaki') : 'Valaki a közös jelszóval'
+const who = (item: DigestItem) => item.actor === 'member' ? 'Valaki a közös jelszóval' : (item.name?.trim() || 'Valaki')
 const files = (count: number) => `${count.toLocaleString('hu-HU')} fájlt`
 const when = (item: DigestItem) => item.startedAt === item.at ? hu.format(new Date(item.at)) : `${hu.format(new Date(item.startedAt))}–${hm.format(new Date(item.at))}`
-const where = (item: DigestItem) => item.requestTitle ? `a „${item.requestTitle}” fájlkérő linken` : item.spaceName && item.spaceKind === 'vault' ? `a(z) ${item.spaceName} mappába` : null
+const where = (item: DigestItem) => item.actor === 'share' ? (item.spaceKind === 'vault' ? `megosztó linken, a(z) ${item.spaceName ?? 'védett'} mappába` : `megosztó linken, a(z) „${item.requestTitle ?? 'megosztott'}” mappába`) : item.requestTitle ? `a „${item.requestTitle}” fájlkérő linken` : item.spaceName && item.spaceKind === 'vault' ? `a(z) ${item.spaceName} mappába` : null
 
 /** Only counts, names and link titles: no file names, so a forwarded mail leaks nothing private. */
 export function renderDigest(items: DigestItem[], appUrl: string): Mail {

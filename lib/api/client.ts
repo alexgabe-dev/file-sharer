@@ -140,9 +140,13 @@ export type ApiUploadSession = {
 
 /** Upload "tokens" starting with this prefix go through a public file request link instead of a space. */
 export const REQUEST_TOKEN_PREFIX = 'request:'
+/** Uploads through a share link the owner opened for uploads. */
+export const SHARE_TOKEN_PREFIX = 'share:'
 const uploadsBase = (token: string) => token.startsWith(REQUEST_TOKEN_PREFIX)
   ? `/api/v1/public/requests/${encodeURIComponent(token.slice(REQUEST_TOKEN_PREFIX.length))}/uploads`
-  : `/api/v1/spaces/${encodeURIComponent(token)}/uploads`
+  : token.startsWith(SHARE_TOKEN_PREFIX)
+    ? `/api/v1/public/shares/${encodeURIComponent(token.slice(SHARE_TOKEN_PREFIX.length))}/uploads`
+    : `/api/v1/spaces/${encodeURIComponent(token)}/uploads`
 
 export function initUpload(token: string, input: { name: string; sizeBytes: number; mimeType: string; folderId: string | null; uploaderName?: string }): Promise<{ upload: ApiUploadSession }> {
   return apiJson<{ upload: ApiUploadSession }>(`${uploadsBase(token)}/init`, { body: input })

@@ -601,7 +601,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   }
   registerUploadSessionRoutes(app, uploadCtx)
   registerDriveRoutes(app, { db, storage, settings, requireSpace, textIndex })
-  registerShareRoutes(app, { db, storage, settings, requireSpace, rateLimitAuth: authRateLimit })
+  registerShareRoutes(app, { ...uploadCtx, requireSpace, rateLimitAuth: authRateLimit })
   registerRequestRoutes(app, { ...uploadCtx, rateLimitAuth: authRateLimit })
   cleanupUploadSessions(uploadCtx)
   const sessionCleanupInterval = setInterval(() => cleanupUploadSessions(uploadCtx), settings.uploadSessionCleanupIntervalMs)

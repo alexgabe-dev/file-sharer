@@ -466,7 +466,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'create_share_link', title: 'Megosztási link', write: true,
-    description: 'Create a public link to a file or folder that anyone with the link can open, optionally with a password, an expiry, or view-only (download disabled). Links of items later moved into a protected folder are revoked.',
+    description: 'Create a public link to a file or folder that anyone with the link can open, optionally with a password, an expiry, view-only (download disabled), or (folders only) letting visitors upload files into the folder. Links of items later moved into a protected folder are revoked.',
     inputSchema: {
       type: 'object', required: ['path'], additionalProperties: false,
       properties: {
@@ -474,6 +474,7 @@ export const TOOLS: Tool[] = [
         expires_in_days: { type: 'number', description: 'Days until the link stops working (default: never).' },
         password: { type: 'string', description: 'Optional password the visitor must enter (4–200 characters).' },
         allow_download: { type: 'boolean', description: 'Default true. False = view only.' },
+        allow_upload: { type: 'boolean', description: 'Default false. True = visitors can also upload files into the shared folder (folders only). Only when the user asked for it.' },
       },
     },
     async run(args, ctx) {
@@ -485,9 +486,11 @@ export const TOOLS: Tool[] = [
         ...(args.expires_in_days !== undefined ? { expiresInDays: num(args, 'expires_in_days', 7, 1, 3650) } : {}),
         ...(str(args, 'password', { optional: true, max: 200 }) ? { password: args.password } : {}),
         ...(bool(args, 'allow_download') !== undefined ? { allowDownload: bool(args, 'allow_download') } : {}),
+        ...(bool(args, 'allow_upload') !== undefined ? { allowUpload: bool(args, 'allow_upload') } : {}),
       }
+      if (body.allowUpload && item.kind === 'file') throw new ToolError('Uploads can only be enabled on a shared folder.')
       const { share } = await ctx.api<{ share: { id: string; token: string; expiresAt: string | null } }>('POST', `/api/v1/spaces/${tree.space.token}/shares`, body)
-      return { url: `${ctx.appUrl}/share/${encodeURIComponent(share.token)}`, shareId: share.id, expiresAt: share.expiresAt, passwordProtected: Boolean(body.password) }
+      return { url: `${ctx.appUrl}/share/${encodeURIComponent(share.token)}`, shareId: share.id, expiresAt: share.expiresAt, passwordProtected: Boolean(body.password), uploadsAllowed: Boolean(body.allowUpload) }
     },
   },
   {
@@ -498,8 +501,8 @@ export const TOOLS: Tool[] = [
       const spaces = args.space ? [await resolveSpace(ctx, args.space)] : (await openSpaces(ctx)).filter((space) => !space.locked)
       const links = []
       for (const space of spaces) {
-        const rows = await ctx.api<Array<{ id: string; token: string; kind: string; targetName: string; hasPassword: boolean; allowDownload: boolean; expiresAt: string | null; accessCount: number; lastAccessedAt: string | null }>>('GET', `/api/v1/spaces/${space.token}/shares`)
-        for (const row of rows) links.push({ shareId: row.id, space: spaceLabel(space), target: row.targetName, kind: row.kind, url: `${ctx.appUrl}/share/${encodeURIComponent(row.token)}`, passwordProtected: row.hasPassword, allowDownload: row.allowDownload, expiresAt: row.expiresAt, opened: row.accessCount, lastOpened: row.lastAccessedAt })
+        const rows = await ctx.api<Array<{ id: string; token: string; kind: string; targetName: string; hasPassword: boolean; allowDownload: boolean; allowUpload?: boolean; expiresAt: string | null; accessCount: number; lastAccessedAt: string | null }>>('GET', `/api/v1/spaces/${space.token}/shares`)
+        for (const row of rows) links.push({ shareId: row.id, space: spaceLabel(space), target: row.targetName, kind: row.kind, url: `${ctx.appUrl}/share/${encodeURIComponent(row.token)}`, passwordProtected: row.hasPassword, allowDownload: row.allowDownload, allowUpload: Boolean(row.allowUpload), expiresAt: row.expiresAt, opened: row.accessCount, lastOpened: row.lastAccessedAt })
       }
       return { links }
     },

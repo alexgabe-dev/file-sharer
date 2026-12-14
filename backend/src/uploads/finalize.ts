@@ -32,6 +32,8 @@ export type FinalizeInput = {
   sessionId?: string
   /** Name a file request uploader gave (shown to the owner). */
   uploaderName?: string | null
+  /** The file must land in `folderInternalId`; if it was trashed meanwhile, fail instead of using the root. */
+  requireFolder?: boolean
 }
 
 /**
@@ -75,6 +77,7 @@ export function finalizeUploadedFile(input: FinalizeInput): { publicId: string; 
       if (quota.filesBytes + quota.reservedBytes + input.sizeBytes > settings.maxSpaceStorageBytes) throw new ApiError(409, 'QUOTA_STORAGE', 'This space has reached its storage limit.')
       // The target folder may have been trashed while the upload was running.
       const folderId = input.folderInternalId && db.prepare('SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL').get(input.folderInternalId) ? input.folderInternalId : null
+      if (input.requireFolder && folderId === null) throw new ApiError(410, 'FOLDER_GONE', 'The target folder no longer exists.')
       // Same name already in this folder: keep both, the new one as "name (2).ext".
       name = availableFileName(db, input.spaceId, folderId, input.originalName)
       const slug = generateSlug(name, (candidate) => Boolean(db.prepare('SELECT 1 FROM files WHERE slug = ?').get(candidate)))

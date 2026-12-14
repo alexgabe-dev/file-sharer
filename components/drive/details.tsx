@@ -62,7 +62,7 @@ export function DetailsPanel({ target, location, links, onLocation, onShare, onC
         {links.length === 0 ? <p className="text-[0.8125rem] text-[#7d878e]">Nincs aktív link.</p> : <ul className="space-y-1.5">{links.map((link) => <li key={link.id} className="flex items-center gap-3 rounded-[8px] border border-[#ffffff0d] bg-[#ffffff05] px-3 py-2">
           <Link2 className="size-4 shrink-0 text-[#ff5c35]" />
           <div className="min-w-0 flex-1 text-xs leading-5">
-            <p className="flex items-center gap-1.5 text-[#d9dee1]">{link.hasPassword && <Lock className="size-3" aria-label="Jelszóval védett" />}{link.allowDownload ? 'Letölthető' : 'Csak megtekintés'}</p>
+            <p className="flex items-center gap-1.5 text-[#d9dee1]">{link.hasPassword && <Lock className="size-3" aria-label="Jelszóval védett" />}{link.allowDownload ? 'Letölthető' : 'Csak megtekintés'}{link.allowUpload && ' · feltölthető'}</p>
             <p className="text-[#7d878e]">{link.expiresAt ? formatExpiry(link.expiresAt) : 'Nem jár le'} · {link.accessCount}× megnyitva</p>
           </div>
           <button onClick={() => onCopy(link)} aria-label="Link másolása" title="Link másolása" className="flex size-8 items-center justify-center rounded-full text-[#9aa4aa] transition hover:bg-[#ffffff0d] hover:text-[#f1f1ec]"><Copy className="size-3.5" /></button>

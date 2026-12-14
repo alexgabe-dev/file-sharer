@@ -11,7 +11,8 @@ import { MAX_FILENAME_LENGTH, SNIFF_BYTES, resolveMimeType } from '../security/u
 import { finalizeUploadedFile, quotaUsage } from './finalize'
 import { availableBytes, hasSufficientSpace } from '../ops/disk'
 import type { config } from '../config'
-import { actorOf, logActivity } from '../activity'
+import { actorOf, logActivity, type Actor } from '../activity'
+import { isAncestorOrSelf } from '../files/model'
 
 export type UploadSessionContext = {
   db: Database.Database
@@ -34,6 +35,7 @@ type SessionRow = {
   uploaded_bytes: number
   status: string
   request_id: string | null
+  share_id: string | null
   uploader_name: string | null
   expires_at: string
   updated_at: string
@@ -51,7 +53,7 @@ function readFirstBytes(path: string, count: number): Buffer {
 }
 
 function loadSession(db: Database.Database, spaceId: string, uploadId: string, allowTerminal = false): SessionRow {
-  const row = db.prepare('SELECT id, public_id, space_id, folder_id, original_name, total_size_bytes, chunk_size_bytes, total_chunks, uploaded_bytes, status, expires_at, updated_at, request_id, uploader_name FROM upload_sessions WHERE public_id = ? AND space_id = ?').get(uploadId, spaceId) as SessionRow | undefined
+  const row = db.prepare('SELECT id, public_id, space_id, folder_id, original_name, total_size_bytes, chunk_size_bytes, total_chunks, uploaded_bytes, status, expires_at, updated_at, request_id, share_id, uploader_name FROM upload_sessions WHERE public_id = ? AND space_id = ?').get(uploadId, spaceId) as SessionRow | undefined
   if (!row) throw new ApiError(404, 'UPLOAD_NOT_FOUND', 'This upload session does not exist.')
   if (!allowTerminal && new Date(row.expires_at).getTime() < Date.now()) throw new ApiError(410, 'UPLOAD_EXPIRED', 'This upload session has expired.')
   return row
@@ -67,8 +69,20 @@ export type UploadScope = {
   folderInternalId?: string | null
   /** Set for file request links: sessions of other links/owners are invisible. */
   requestId?: string
+  /** Set for share links that accept uploads: sessions of other links/owners are invisible. */
+  shareId?: string
+  /**
+   * Guests may pick a folder (from the body), but only one inside this subtree.
+   * It is checked again when the upload completes: the folder may have been
+   * trashed or moved out of the shared folder in the meantime.
+   */
+  folderWithin?: string
   uploaderName?: string | null
   imagesOnly?: boolean
+  /** Upload sessions this link may have open at once (guests only). */
+  maxActiveSessions?: number
+  /** How the finished file is shown to this uploader (guests get less than the owner). */
+  respond?: (publicId: string) => unknown
 }
 
 export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSessionContext) {
@@ -82,7 +96,15 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
   const sessionFor = (scope: UploadScope, uploadId: string, allowTerminal = false) => {
     const session = loadSession(db, scope.id, uploadId, allowTerminal)
     if (scope.requestId !== undefined && session.request_id !== scope.requestId) throw new ApiError(404, 'UPLOAD_NOT_FOUND', 'This upload session does not exist.')
+    if (scope.shareId !== undefined && session.share_id !== scope.shareId) throw new ApiError(404, 'UPLOAD_NOT_FOUND', 'This upload session does not exist.')
     return session
+  }
+  /** A guest's target folder must still be alive and inside the shared folder. */
+  const folderAllowed = (scope: UploadScope, folderInternalId: string | null) => {
+    if (scope.folderWithin === undefined) return true
+    if (!folderInternalId) return false
+    const alive = db.prepare('SELECT 1 FROM folders WHERE id = ? AND space_id = ? AND deleted_at IS NULL').get(folderInternalId, scope.id)
+    return Boolean(alive) && isAncestorOrSelf(db, scope.folderWithin, folderInternalId)
   }
 
   app.post(`${prefix}/uploads/init`, async (request, reply) => {
@@ -106,7 +128,9 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
       const folderRow = db.prepare('SELECT id FROM folders WHERE public_id = ? AND space_id = ? AND deleted_at IS NULL').get(folderId, found.id) as { id: string } | undefined
       if (!folderRow) throw new ApiError(400, 'INVALID_FOLDER', 'The target folder does not exist in this space.')
       folderInternalId = folderRow.id
-    }
+    } else if (found.folderWithin !== undefined) folderInternalId = found.folderWithin
+    // Same answer for "no such folder" and "not yours to write to": nothing leaks about the rest of the drive.
+    if (!folderAllowed(found, folderInternalId)) throw new ApiError(400, 'INVALID_FOLDER', 'The target folder does not exist in this space.')
 
     const chunkSize = settings.uploadChunkSizeBytes
     const totalChunks = Math.ceil(sizeBytes / chunkSize)
@@ -118,11 +142,15 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
     const expiresAt = new Date(Date.now() + settings.uploadSessionTtlMs).toISOString()
 
     db.transaction(() => {
+      if (found.shareId && found.maxActiveSessions !== undefined) {
+        const open = db.prepare("SELECT COUNT(*) AS count FROM upload_sessions WHERE share_id = ? AND status IN ('created', 'uploading', 'assembling') AND expires_at > ?").get(found.shareId, now) as { count: number }
+        if (open.count >= found.maxActiveSessions) throw new ApiError(429, 'TOO_MANY_UPLOADS', 'Too many uploads are in progress through this link. Please wait for them to finish.')
+      }
       const quota = quotaUsage(db, found.id)
       if (quota.filesCount + quota.reservedCount + 1 > settings.maxFilesPerSpace) throw new ApiError(409, 'QUOTA_FILES', 'This space has reached its file limit.')
       if (quota.filesBytes + quota.reservedBytes + sizeBytes > settings.maxSpaceStorageBytes) throw new ApiError(409, 'QUOTA_STORAGE', 'This space has reached its storage limit.')
-      db.prepare('INSERT INTO upload_sessions (id, public_id, space_id, folder_id, original_name, declared_mime_type, total_size_bytes, chunk_size_bytes, total_chunks, uploaded_bytes, status, created_at, updated_at, expires_at, request_id, uploader_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)')
-        .run(sessionId, publicId, found.id, folderInternalId, name, mimeType, sizeBytes, chunkSize, totalChunks, 'created', now, now, expiresAt, found.requestId ?? null, found.uploaderName ?? null)
+      db.prepare('INSERT INTO upload_sessions (id, public_id, space_id, folder_id, original_name, declared_mime_type, total_size_bytes, chunk_size_bytes, total_chunks, uploaded_bytes, status, created_at, updated_at, expires_at, request_id, share_id, uploader_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)')
+        .run(sessionId, publicId, found.id, folderInternalId, name, mimeType, sizeBytes, chunkSize, totalChunks, 'created', now, now, expiresAt, found.requestId ?? null, found.shareId ?? null, found.uploaderName ?? null)
     })()
 
     storage.ensureSessionDir(sessionId)
@@ -194,6 +222,12 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
     const { uploadId } = request.params as { uploadId: string }
     const session = sessionFor(found, uploadId)
     const now = new Date().toISOString()
+    // The guest's folder was trashed or moved out of the share while uploading: never put the file elsewhere.
+    if (!folderAllowed(found, session.folder_id)) {
+      db.prepare("UPDATE upload_sessions SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('created', 'uploading')").run(now, session.id)
+      storage.removeSessionDir(session.id)
+      throw new ApiError(410, 'FOLDER_GONE', 'The target folder no longer exists.')
+    }
 
     // Atomically claim finalization; a concurrent complete call is rejected.
     const claimed = db.prepare("UPDATE upload_sessions SET status = 'assembling', updated_at = ? WHERE id = ? AND status IN ('created', 'uploading')").run(now, session.id)
@@ -232,14 +266,20 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
         sourcePath: assemblyPath,
         sessionId: session.id,
         uploaderName: session.uploader_name,
+        // Guests (request and share links) never fall back to the drive root.
+        requireFolder: Boolean(found.requestId || found.shareId) && session.folder_id !== null,
       })
-      if (session.request_id) db.prepare('UPDATE upload_requests SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(new Date().toISOString(), session.request_id)
+      const finishedAt = new Date().toISOString()
+      if (session.request_id) db.prepare('UPDATE upload_requests SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(finishedAt, session.request_id)
+      if (session.share_id) db.prepare('UPDATE share_links SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(finishedAt, session.share_id)
       // One log row per person and burst: "Kati uploaded 12 files through »Képek Barnusról«".
       const viaRequest = session.request_id ? db.prepare('SELECT title FROM upload_requests WHERE id = ?').get(session.request_id) as { title: string } | undefined : undefined
-      logActivity(db, viaRequest ? { actor: 'request', name: session.uploader_name } : actorOf(request), { action: 'upload', spaceId: found.id, target: storedName, detail: viaRequest?.title ?? null }, request.ip)
+      const viaShare = session.share_id ? db.prepare('SELECT fo.name FROM share_links s JOIN folders fo ON fo.id = s.folder_id WHERE s.id = ?').get(session.share_id) as { name: string } | undefined : undefined
+      const who: Actor = viaRequest ? { actor: 'request', name: session.uploader_name } : session.share_id ? { actor: 'share', name: session.uploader_name } : actorOf(request)
+      logActivity(db, who, { action: 'upload', spaceId: found.id, target: storedName, detail: viaRequest?.title ?? viaShare?.name ?? null }, request.ip)
 
       storage.removeSessionDir(session.id)
-      return { file: fileResponseFor(publicId) }
+      return { file: found.respond ? found.respond(publicId) : fileResponseFor(publicId) }
     } catch (error) {
       // Preserve the resumable session for transient failures.
       try { rmSync(assemblyPath, { force: true }) } catch { /* ignore */ }
