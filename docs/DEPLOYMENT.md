@@ -93,7 +93,7 @@ Access rules:
 
 - Owner password: full access to the drive, share links, and the protected folder after unlocking it (per session) with the barnus password.
 - Barnus password: only the barnus space, exactly as before. `barnus.vizitor.hu` and the `/f/<slug>` links keep working.
-- Share links (`/share/<token>`): one file or folder, optional password, expiry, download toggle, revocable.
+- Share links (`/share/<token>`): one file or folder, optional password, expiry, download toggle, revocable. Folder links can also allow uploads; see „Megosztó linkek” below.
 
 DNS + nginx: point `tarhely.vizitor.hu` to Vercel and `api.tarhely.vizitor.hu` to the VPS; add `api.tarhely.vizitor.hu` to `server_name` and the TLS certificate (`certbot --nginx -d api.barnus.vizitor.hu -d api.tarhely.vizitor.hu`).
 
@@ -124,6 +124,38 @@ A `vizitor.hu` domain a Resendben már hitelesítve van, így a feladó bármely
 Külön, csak küldésre jogosult, a `vizitor.hu` domainre korlátozott API-kulcs ajánlott. A kulcs a VPS
 `.env` fájljába kerül, Gitbe nem. Ha a küldés nem sikerül, a backend percenként újrapróbálja
 (Idempotency-Key-jel, így duplán nem megy ki), két nap után elengedi.
+
+A megosztó linken át érkező vendégfeltöltésekről is megy levél. A beállítást a Tevékenység oldal
+„E-mail értesítés” paneljén lehet ellenőrizni: mutatja, hogy be van-e állítva (és ha nem, melyik
+változó hiányzik), a címzettet részben kitakarva, az utolsó kiküldést és a várakozó feltöltéseket.
+A „Próbalevél küldése” gomb azonnal küld egy tesztlevelet; ha a Resend elutasítja, `NOTIFY_FAILED`
+hibát ad.
+
+### Megosztó linkek
+
+Mappára szóló linknél a „Feltöltés engedélyezése” kapcsolóval a látogatók fájlt is tölthetnek fel
+a megosztott mappába (és annak almappáiba). Ami ehhez tartozik:
+
+- **Feltöltési keret linkenként:** fájlszám és összméret (alapértelmezés 200 fájl / 2 GB, a
+  megosztó ablakban állítható vagy korlátlanra tehető). Ha betelt, a feltöltés `SHARE_UPLOAD_LIMIT`
+  hibával áll le. A keret a tárhely saját kvótáján felül érvényes.
+- **Saját feltöltések visszavonása:** a vendég a feltöltés után 10 percig törölheti a saját fájlját.
+  A backend minden feltöltéshez egyszeri nyugtát ad, csak a SHA-256 hash-ét tárolja; a böngésző a
+  nyugtát `localStorage`-ban tartja (`vz-receipts:<token>`, 30 napig). Törléskor a nyugta az
+  `X-Upload-Receipt` fejlécben megy; a fájl a kukába kerül, nem végleg törlődik. Más fájlját senki
+  nem törölheti, rossz nyugtára 404 jön.
+- **„Új” jelölés:** vendégfeltöltés után a fájl a tulajdonosnál „Új” jelvényt kap, amíg meg nem nyitja.
+- **Statisztika:** megnyitások, látogatók (eszköz szerint), letöltések, feltöltések a megosztó
+  ablak „Statisztika” gombján. Az események 365 napig maradnak meg; a megnyitások 30 percen, a többi
+  esemény 10 percen belül összevonódik.
+- **QR-kód** a link mellett, telefonnal beolvasható.
+- **Telefonos mentés:** a vendég több fájlt kijelölhet, és egy mozdulattal a Fotókba mentheti
+  (Web Share API); asztali gépen egymás után töltődnek le.
+
+A vendég a megosztás jelszavával (ha van) jut be, saját munkamenet nélkül; a nyilvános végpontok a
+`/api/v1/public/shares/:shareToken` alatt vannak, ezekre nem vonatkozik a munkamenet és a CSRF-süti.
+Egyszerre legfeljebb 24 befejezetlen vendégfeltöltés lehet linkenként; törölt (kukába tett) célmappába
+nem lehet feltölteni. Megosztott fájlra (nem mappára) a feltöltés nem kapcsolható be.
 
 ## File slugs
 

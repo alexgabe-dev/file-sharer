@@ -5,7 +5,7 @@ SQLite and the media filesystem form one logical dataset: every `files` row refe
 ## Backup
 
 ```bash
-sudo -u file-sharer npm run backend:backup
+sudo -u file-sharer env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env npm run backend:backup
 ```
 
 Writes to `BACKUP_ROOT/<timestamp>/`:
@@ -32,16 +32,16 @@ Restore is explicit, offline, and destructive. Stop the backend first.
 sudo systemctl stop file-sharer
 
 # 1. back up the current (possibly broken) state
-sudo -u file-sharer npm run backend:backup
+sudo -u file-sharer env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env npm run backend:backup
 
 # 2. validate and restore
-sudo -u file-sharer npm run backend:restore -- /var/backups/file-sharer/<timestamp> --force
+sudo -u file-sharer env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env npm run backend:restore -- /var/backups/file-sharer/<timestamp> --force
 
 # 3. fix ownership if needed
 sudo chown -R file-sharer:file-sharer /var/lib/file-sharer
 
 # 4. reconcile and start
-sudo -u file-sharer npm run backend:reconcile
+sudo -u file-sharer env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env npm run backend:reconcile
 sudo systemctl start file-sharer
 
 # 5. verify

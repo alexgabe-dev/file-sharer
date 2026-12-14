@@ -82,5 +82,5 @@ A menük neve gyakran változik; ha valami nem stimmel, az adott alkalmazás sú
 | `rename`, `move`, `set_star` | Átnevezés, áthelyezés (tárhelyek között is), csillag | ✓ |
 | `trash`, `restore` | Kukába helyezés, visszaállítás | ✓ |
 | `upload_file` | Fájl mentése (max. 10 MB) | ✓ |
-| `create_share_link`, `revoke_share_link` | Nyilvános link | ✓ |
+| `create_share_link`, `revoke_share_link` | Nyilvános link (mappánál `allow_upload`: a látogatók fel is tölthetnek) | ✓ |
 | `create_file_request`, `revoke_file_request` | Fájlkérő link partnereknek | ✓ |

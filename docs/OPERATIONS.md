@@ -29,6 +29,10 @@ curl -s http://127.0.0.1:7878/health/ready; echo
 
 If it is not ready: `sudo systemctl status file-sharer --no-pager` and `sudo journalctl -u file-sharer -n 50 --no-pager`.
 
+The CLI commands (`backend:backup`, `backend:restore`, `backend:status`, `backend:reconcile`) read `.env` from the current directory, i.e. `/opt/file-sharer/.env`, not `backend/.env` like the service. Without the config they fall back to development paths and fail (e.g. `EACCES ... /opt/file-sharer/backups`). Always run them with `env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env`, as in the examples below.
+
+Migrations: `014` (upload-enabled share links) and `015` (link limits, statistics, guest undo, „Új” flag) run automatically at the first restart after the update; back up before releases that add migrations.
+
 ## Service user
 
 Create a dedicated non-root user that owns only the application, database, storage, and backup directories.
@@ -121,7 +125,7 @@ The quick-reference command above is the normal update. Spelled out, with an opt
 cd /opt/file-sharer
 
 # 1. back up (optional, recommended before releases with migrations)
-sudo -u file-sharer npm run backend:backup
+sudo -u file-sharer env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env npm run backend:backup
 
 # 2. deploy code (as your login user; package-lock.json is reset so the pull never conflicts)
 git checkout -- package-lock.json
@@ -151,7 +155,7 @@ Before creating a new upload session the backend checks free space against `MIN_
 ## Local status
 
 ```bash
-sudo -u file-sharer npm run backend:status
+sudo -u file-sharer env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env npm run backend:status
 ```
 
 Reports DB reachability + migration version, storage writability + free space, FFmpeg/ffprobe availability, and active job/session counts (admin CLI only, not a public endpoint).
@@ -159,8 +163,8 @@ Reports DB reachability + migration version, storage writability + free space, F
 ## Reconciliation
 
 ```bash
-sudo -u file-sharer npm run backend:reconcile           # report drift
-sudo -u file-sharer npm run backend:reconcile -- --repair  # safe repairs only
+sudo -u file-sharer env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env npm run backend:reconcile           # report drift
+sudo -u file-sharer env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env npm run backend:reconcile -- --repair  # safe repairs only
 ```
 
 Never run with `--repair` without first reviewing the report. It never deletes original user files. Expired/revoked access sessions are swept both by an in-process interval and by `backend:reconcile --repair`.

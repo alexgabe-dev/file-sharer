@@ -33,6 +33,19 @@ Writes:
 - `POST /api/v1/spaces/:token/trash` — soft delete (`{ ids }`)
 - `POST /api/v1/spaces/:token/restore` — restore from trash (`{ ids }`)
 - `DELETE /api/v1/spaces/:token/trash` — permanent delete (`{ ids }`)
+- `POST /api/v1/spaces/:token/files/seen` — clear the „Új” flag (`{ ids }`)
+
+Share links and notifications (owner session required):
+- `GET|POST /api/v1/spaces/:token/shares`, `PATCH|DELETE /api/v1/spaces/:token/shares/:shareId` — options include `allowDownload`, `allowUpload` (folders only), `password`, `expiresAt`, `maxUploadFiles`, `maxUploadBytes` (`null` = unlimited)
+- `GET /api/v1/spaces/:token/shares/:shareId/events` — link statistics (`totals` + recent `events`)
+- `GET /api/v1/notifications` — e-mail digest status (configured, missing variables, masked recipient, last sent, waiting uploads)
+- `POST /api/v1/notifications/test` — send a test mail (rate-limited)
+
+Public share routes (no session, no CSRF; access via the share token, plus a grant cookie when the link has a password):
+- `GET /api/v1/public/shares/:shareToken` — link metadata, incl. upload limits, remaining quota and the undo window
+- listing, content, thumbnails and ZIP download of the shared item (downloads only when `allowDownload`)
+- `POST|PUT|GET|DELETE /api/v1/public/shares/:shareToken/uploads/...` — the same resumable upload protocol as above, only when `allowUpload`; sessions are isolated per link, at most 24 active per link, limited by the link's file/byte quota; `complete` returns `{ file, receipt }`
+- `DELETE /api/v1/public/shares/:shareToken/files/:fileId` — undo a guest upload within 10 minutes; requires the `X-Upload-Receipt` header (only its SHA-256 is stored), moves the file to the trash, answers 404 for any mismatch
 
 IDs returned to the browser are public UUIDs (`files.public_id`, `folders.public_id`). Storage keys and internal database primary keys never leave the API, and mutations validate the shared-space token, public resource id, space ownership, and current resource state on every request.
 
@@ -42,7 +55,7 @@ Errors use a stable typed shape:
 { "error": { "code": "FILE_TOO_LARGE", "message": "This file exceeds the upload limit." } }
 ```
 
-Codes include `SPACE_NOT_FOUND`, `FILE_NOT_FOUND`, `THUMBNAIL_NOT_FOUND`, `FOLDER_NOT_FOUND`, `FOLDER_EXISTS`, `INVALID_FOLDER`, `INVALID_FILENAME`, `INVALID_FILE_TYPE`, `INVALID_REQUEST`, `FILE_REQUIRED`, `FILE_EMPTY`, `FILE_TOO_LARGE`, `TOO_MANY_FILES`, `QUOTA_FILES`, `QUOTA_STORAGE`, `NOT_IN_TRASH`, `STORAGE_ERROR`, `RATE_LIMITED`, `TOO_MANY_CONCURRENT`, `UPLOAD_NOT_FOUND`, `UPLOAD_EXPIRED`, `UPLOAD_INVALID_STATE`, `UPLOAD_INCOMPLETE`, `INVALID_CHUNK`, `CHECKSUM_MISMATCH`, `UNAUTHORIZED`, `INVALID_PASSWORD`, `CSRF_MISMATCH`, and `INTERNAL_ERROR`. Stack traces, filesystem paths, SQLite errors, and internal IDs are never exposed.
+Codes include `SPACE_NOT_FOUND`, `FILE_NOT_FOUND`, `THUMBNAIL_NOT_FOUND`, `FOLDER_NOT_FOUND`, `FOLDER_EXISTS`, `INVALID_FOLDER`, `INVALID_FILENAME`, `INVALID_FILE_TYPE`, `INVALID_REQUEST`, `FILE_REQUIRED`, `FILE_EMPTY`, `FILE_TOO_LARGE`, `TOO_MANY_FILES`, `QUOTA_FILES`, `QUOTA_STORAGE`, `NOT_IN_TRASH`, `STORAGE_ERROR`, `RATE_LIMITED`, `TOO_MANY_CONCURRENT`, `UPLOAD_NOT_FOUND`, `UPLOAD_EXPIRED`, `UPLOAD_INVALID_STATE`, `UPLOAD_INCOMPLETE`, `INVALID_CHUNK`, `CHECKSUM_MISMATCH`, `UPLOAD_DISABLED`, `UPLOAD_NEEDS_FOLDER`, `FOLDER_GONE`, `SHARE_UPLOAD_LIMIT`, `UNDO_EXPIRED`, `NOTIFY_NOT_CONFIGURED`, `NOTIFY_FAILED`, `UNAUTHORIZED`, `INVALID_PASSWORD`, `CSRF_MISMATCH`, and `INTERNAL_ERROR`. Stack traces, filesystem paths, SQLite errors, and internal IDs are never exposed.
 
 ## Authentication & sessions
 
