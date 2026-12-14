@@ -10,7 +10,7 @@ import { ownerConfigured } from '../auth/access'
 import { chunked, FILE_SELECT, fileResponse, FOLDER_SELECT, folderResponse, isAncestorOrSelf, type FileRow, type FolderRow, type SpaceRow } from '../files/model'
 import { sendStoredFile, sendThumbnail, streamZip, zipSegment, type ZipEntry } from '../files/stream'
 import { folderZipEntries } from '../files/drive-routes'
-import { actorOf, logActivity } from '../activity'
+import { actorOf, deviceLabel, logActivity } from '../activity'
 import { registerUploadEndpoints, type UploadSessionContext } from '../uploads/sessions'
 
 type ShareRow = {
@@ -18,6 +18,7 @@ type ShareRow = {
   password_hash: string | null; allow_download: number; expires_at: string | null; created_at: string
   revoked_at: string | null; access_count: number; last_accessed_at: string | null
   allow_upload: number; upload_count: number; last_upload_at: string | null
+  upload_bytes: number; max_upload_files: number | null; max_upload_bytes: number | null; download_count: number
 }
 
 export type ShareContext = UploadSessionContext & {
@@ -30,6 +31,14 @@ export type ShareContext = UploadSessionContext & {
 const MAX_EXPIRY_DAYS = 3650
 /** Uploads one guest link may have in flight at once: enough for a folder drop, not for flooding. */
 const MAX_ACTIVE_GUEST_UPLOADS = 24
+/** New links accept at most this much unless the owner sets otherwise. */
+export const DEFAULT_MAX_UPLOAD_FILES = 200
+export const DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024 ** 3
+/** How long a guest may take back their own upload (with its receipt). */
+export const GUEST_UNDO_MS = 10 * 60_000
+/** Repeated events from the same device fold into one row within these windows. */
+const EVENT_MERGE_MS: Record<string, number> = { open: 30 * 60_000, download: 10 * 60_000, upload: 10 * 60_000, delete: 10 * 60_000 }
+const EVENT_RETENTION_DAYS = 365
 const GRANT_COOKIE_PREFIX = 'sf_share_'
 const PUBLIC_PREFIX = '/api/v1/public/shares/'
 
@@ -55,7 +64,11 @@ function shareResponse(db: Database.Database, row: ShareRow) {
     allowDownload: Boolean(row.allow_download),
     allowUpload: Boolean(row.allow_upload),
     uploadCount: row.upload_count,
+    uploadBytes: row.upload_bytes,
+    maxUploadFiles: row.max_upload_files,
+    maxUploadBytes: row.max_upload_bytes,
     lastUploadAt: row.last_upload_at,
+    downloadCount: row.download_count,
     expiresAt: row.expires_at,
     createdAt: row.created_at,
     accessCount: row.access_count,
@@ -65,7 +78,7 @@ function shareResponse(db: Database.Database, row: ShareRow) {
 
 export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
   const { db, storage, settings, requireSpace, rateLimitAuth } = ctx
-  const SHARE_SELECT = 'SELECT id, public_id, token, space_id, file_id, folder_id, password_hash, allow_download, allow_upload, expires_at, created_at, revoked_at, access_count, last_accessed_at, upload_count, last_upload_at FROM share_links'
+  const SHARE_SELECT = 'SELECT id, public_id, token, space_id, file_id, folder_id, password_hash, allow_download, allow_upload, expires_at, created_at, revoked_at, access_count, last_accessed_at, upload_count, last_upload_at, upload_bytes, max_upload_files, max_upload_bytes, download_count FROM share_links'
 
   /** Public links are an owner decision whenever an owner role exists. */
   const requireSharer = (request: FastifyRequest) => {
@@ -74,7 +87,7 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     if (session?.scope !== 'owner') throw new ApiError(403, 'FORBIDDEN', 'Only the owner can manage public links.')
   }
 
-  const parseOptions = (body: { expiresInDays?: unknown; password?: unknown; allowDownload?: unknown; allowUpload?: unknown }, isFile: boolean) => {
+  const parseOptions = (body: { expiresInDays?: unknown; password?: unknown; allowDownload?: unknown; allowUpload?: unknown; maxUploadFiles?: unknown; maxUploadBytes?: unknown }, isFile: boolean) => {
     let expiresAt: string | null | undefined
     if (body.expiresInDays === null) expiresAt = null
     else if (body.expiresInDays !== undefined) {
@@ -93,7 +106,15 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     // Uploads need a folder to land in: a single shared file can never accept them.
     if (body.allowUpload === true && isFile) throw new ApiError(400, 'UPLOAD_NEEDS_FOLDER', 'Uploads can only be enabled on a shared folder.')
     const allowUpload = typeof body.allowUpload === 'boolean' ? Number(body.allowUpload) : undefined
-    return { expiresAt, passwordHash, allowDownload, allowUpload }
+    // null: no limit; undefined: unchanged (or the default for a new link).
+    const limit = (value: unknown, min: number, max: number) => {
+      if (value === undefined || value === null) return value as undefined | null
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) throw new ApiError(400, 'INVALID_REQUEST', 'The upload limit is invalid.')
+      return value
+    }
+    const maxUploadFiles = limit(body.maxUploadFiles, 1, 1_000_000)
+    const maxUploadBytes = limit(body.maxUploadBytes, 1024 * 1024, 1024 ** 5)
+    return { expiresAt, passwordHash, allowDownload, allowUpload, maxUploadFiles, maxUploadBytes }
   }
 
   // ---- Management (authenticated, space scoped) -----------------------------
@@ -108,7 +129,7 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
   app.post('/api/v1/spaces/:token/shares', async (request, reply) => {
     requireSharer(request)
     const found = requireSpace((request.params as { token: string }).token)
-    const body = (request.body ?? {}) as { fileId?: unknown; folderId?: unknown; expiresInDays?: unknown; password?: unknown; allowDownload?: unknown; allowUpload?: unknown }
+    const body = (request.body ?? {}) as { fileId?: unknown; folderId?: unknown; expiresInDays?: unknown; password?: unknown; allowDownload?: unknown; allowUpload?: unknown; maxUploadFiles?: unknown; maxUploadBytes?: unknown }
     let fileId: string | null = null
     let folderId: string | null = null
     if (typeof body.fileId === 'string') {
@@ -124,8 +145,10 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     }
     const options = parseOptions(body, fileId !== null)
     const id = randomUUID()
-    db.prepare('INSERT INTO share_links (id, public_id, token, space_id, file_id, folder_id, password_hash, allow_download, allow_upload, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, randomUUID(), randomBytes(24).toString('base64url'), found.id, fileId, folderId, options.passwordHash ?? null, options.allowDownload ?? 1, options.allowUpload ?? 0, options.expiresAt ?? null, new Date().toISOString())
+    db.prepare('INSERT INTO share_links (id, public_id, token, space_id, file_id, folder_id, password_hash, allow_download, allow_upload, max_upload_files, max_upload_bytes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, randomUUID(), randomBytes(24).toString('base64url'), found.id, fileId, folderId, options.passwordHash ?? null, options.allowDownload ?? 1, options.allowUpload ?? 0,
+        options.maxUploadFiles === undefined ? DEFAULT_MAX_UPLOAD_FILES : options.maxUploadFiles, options.maxUploadBytes === undefined ? DEFAULT_MAX_UPLOAD_BYTES : options.maxUploadBytes,
+        options.expiresAt ?? null, new Date().toISOString())
     const share = shareResponse(db, db.prepare(`${SHARE_SELECT} WHERE id = ?`).get(id) as ShareRow)
     logActivity(db, actorOf(request), { action: 'share_create', spaceId: found.id, target: share.targetName }, request.ip)
     return reply.code(201).send({ share })
@@ -142,10 +165,12 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     requireSharer(request)
     const row = loadOwnedShare(request)
     const options = parseOptions((request.body ?? {}) as Record<string, unknown>, row.file_id !== null)
-    db.prepare('UPDATE share_links SET password_hash = ?, allow_download = ?, allow_upload = ?, expires_at = ? WHERE id = ?').run(
+    db.prepare('UPDATE share_links SET password_hash = ?, allow_download = ?, allow_upload = ?, max_upload_files = ?, max_upload_bytes = ?, expires_at = ? WHERE id = ?').run(
       options.passwordHash === undefined ? row.password_hash : options.passwordHash,
       options.allowDownload ?? row.allow_download,
       options.allowUpload ?? row.allow_upload,
+      options.maxUploadFiles === undefined ? row.max_upload_files : options.maxUploadFiles,
+      options.maxUploadBytes === undefined ? row.max_upload_bytes : options.maxUploadBytes,
       options.expiresAt === undefined ? row.expires_at : options.expiresAt,
       row.id,
     )
@@ -160,7 +185,45 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     return { revoked: true }
   })
 
+  /** What happened through one link, newest first: opens, downloads, uploads. */
+  app.get('/api/v1/spaces/:token/shares/:shareId/events', async (request, reply) => {
+    requireSharer(request)
+    reply.header('Cache-Control', 'private, no-store')
+    const row = loadOwnedShare(request)
+    const events = db.prepare('SELECT at, kind, count, detail, device, ip FROM share_events WHERE share_id = ? ORDER BY id DESC LIMIT 100').all(row.id) as Array<{ at: string; kind: string; count: number; detail: string | null; device: string | null; ip: string | null }>
+    const visitors = (db.prepare("SELECT COUNT(DISTINCT COALESCE(ip, '') || '|' || COALESCE(device, '')) AS count FROM share_events WHERE share_id = ? AND kind = 'open'").get(row.id) as { count: number }).count
+    return {
+      totals: { opens: row.access_count, visitors, downloads: row.download_count, uploads: row.upload_count, uploadBytes: row.upload_bytes },
+      events,
+    }
+  })
+
   // ---- Public access (no account; bearer link + optional password) ----------
+
+  let lastPrune = 0
+  /** One statistics row per device and burst; returns true when a new row was started. */
+  const recordEvent = (share: ShareRow, request: FastifyRequest, kind: 'open' | 'download' | 'upload' | 'delete', detail: string | null = null) => {
+    const now = new Date()
+    const label = deviceLabel(request.headers['user-agent'])
+    const device = [label.browser, label.os].filter(Boolean).join(', ') || null
+    const ip = request.ip ?? null
+    try {
+      const since = new Date(now.getTime() - (EVENT_MERGE_MS[kind] ?? 0)).toISOString()
+      const recent = db.prepare("SELECT id FROM share_events WHERE share_id = ? AND kind = ? AND COALESCE(device, '') = ? AND COALESCE(ip, '') = ? AND at >= ? ORDER BY id DESC LIMIT 1").get(share.id, kind, device ?? '', ip ?? '', since) as { id: number } | undefined
+      if (recent) {
+        db.prepare('UPDATE share_events SET count = count + 1, at = ?, detail = COALESCE(?, detail) WHERE id = ?').run(now.toISOString(), detail, recent.id)
+        return false
+      }
+      db.prepare('INSERT INTO share_events (share_id, at, kind, detail, device, ip) VALUES (?, ?, ?, ?, ?, ?)').run(share.id, now.toISOString(), kind, detail, device, ip)
+      if (now.getTime() - lastPrune > 3600_000) {
+        lastPrune = now.getTime()
+        db.prepare('DELETE FROM share_events WHERE at < ?').run(new Date(now.getTime() - EVENT_RETENTION_DAYS * 86400_000).toISOString())
+      }
+      return true
+    } catch {
+      return false // statistics never break the request
+    }
+  }
 
   const notFound = () => new ApiError(404, 'SHARE_NOT_FOUND', 'This link is invalid or has expired.')
 
@@ -198,7 +261,7 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
   }
 
   const publicFile = (row: FileRow) => {
-    const { slug: _slug, starred: _starred, deletedAt: _deleted, ...rest } = fileResponse(row)
+    const { slug: _slug, starred: _starred, deletedAt: _deleted, isNew: _new, ...rest } = fileResponse(row)
     return rest
   }
 
@@ -208,10 +271,17 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     noStore(reply)
     const share = liveShare((request.params as { shareToken: string }).shareToken)
     if (!authorized(request, share)) throw new ApiError(401, 'SHARE_PASSWORD_REQUIRED', 'This link is password protected.')
-    db.prepare('UPDATE share_links SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?').run(new Date().toISOString(), share.id)
+    // A reload (or the refresh after an upload) is not a new visit.
+    if (recordEvent(share, request, 'open')) db.prepare('UPDATE share_links SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?').run(new Date().toISOString(), share.id)
+    else db.prepare('UPDATE share_links SET last_accessed_at = ? WHERE id = ?').run(new Date().toISOString(), share.id)
+    const uploading = Boolean(share.allow_upload && share.folder_id)
     const meta = {
-      allowDownload: Boolean(share.allow_download), allowUpload: Boolean(share.allow_upload && share.folder_id), expiresAt: share.expires_at, kind: share.file_id ? 'file' : 'folder',
-      ...(share.allow_upload && share.folder_id ? { maxFileBytes: settings.maxUploadBytes, chunkSizeBytes: settings.uploadChunkSizeBytes } : {}),
+      allowDownload: Boolean(share.allow_download), allowUpload: uploading, expiresAt: share.expires_at, kind: share.file_id ? 'file' : 'folder',
+      ...(uploading ? {
+        maxFileBytes: settings.maxUploadBytes, chunkSizeBytes: settings.uploadChunkSizeBytes, undoSeconds: GUEST_UNDO_MS / 1000,
+        remainingFiles: share.max_upload_files === null ? null : Math.max(0, share.max_upload_files - share.upload_count),
+        remainingBytes: share.max_upload_bytes === null ? null : Math.max(0, share.max_upload_bytes - share.upload_bytes),
+      } : {}),
     }
     if (share.file_id) {
       const row = db.prepare(`${FILE_SELECT} WHERE f.id = ?`).get(share.file_id) as FileRow
@@ -247,6 +317,8 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
     // With downloads disabled the original is never served: images are shown through their
     // thumbnail, other files not at all. Video and audio can only be streamed inline (no attachment).
     if (!share.allow_download && (download || !(row.mime_type.startsWith('video/') || row.mime_type.startsWith('audio/')))) throw new ApiError(403, 'DOWNLOAD_DISABLED', 'Downloads are disabled for this link.')
+    // Downloads are counted once per request start (range requests of a video are not).
+    if (download && !request.headers.range) { db.prepare('UPDATE share_links SET download_count = download_count + 1 WHERE id = ?').run(share.id); recordEvent(share, request, 'download', row.original_name) }
     return sendStoredFile(request, reply, storage, row, { download, cacheControl: 'private, max-age=600' })
   })
 
@@ -278,6 +350,8 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
       entries = folderZipEntries(db, share.folder_id as string, zipSegment(folder.name))
       name = `${zipSegment(folder.name)}.zip`
     }
+    db.prepare('UPDATE share_links SET download_count = download_count + 1 WHERE id = ?').run(share.id)
+    recordEvent(share, request, 'download', name)
     return streamZip(request, reply, storage, entries, name)
   })
 
@@ -296,7 +370,40 @@ export function registerShareRoutes(app: FastifyInstance, ctx: ShareContext) {
       folderWithin: share.folder_id,
       uploaderName,
       maxActiveSessions: MAX_ACTIVE_GUEST_UPLOADS,
+      checkLimit: (sizeBytes: number, excludeSessionId?: string) => {
+        if (share.max_upload_files === null && share.max_upload_bytes === null) return
+        const reserved = db.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total_size_bytes), 0) AS bytes FROM upload_sessions WHERE share_id = ? AND status IN ('created', 'uploading', 'assembling') AND id != ?").get(share.id, excludeSessionId ?? '') as { count: number; bytes: number }
+        const fresh = db.prepare('SELECT upload_count, upload_bytes FROM share_links WHERE id = ?').get(share.id) as { upload_count: number; upload_bytes: number }
+        const full = (share.max_upload_files !== null && fresh.upload_count + reserved.count + 1 > share.max_upload_files)
+          || (share.max_upload_bytes !== null && fresh.upload_bytes + reserved.bytes + sizeBytes > share.max_upload_bytes)
+        if (full) throw new ApiError(409, 'SHARE_UPLOAD_LIMIT', 'This link has reached its upload limit.')
+      },
+      onUploaded: (_name: string, uploader: string | null) => recordEvent(share, request, 'upload', uploader),
       respond: (publicId: string) => publicFile(db.prepare(`${FILE_SELECT} WHERE f.public_id = ?`).get(publicId) as FileRow),
     }
+  })
+
+  /**
+   * A guest takes back their own upload: only with the receipt they got when it
+   * finished, only through the same link, and only for a few minutes. The file
+   * goes to the owner's trash (restorable), and the link's quota is given back.
+   */
+  app.delete(`${PUBLIC_PREFIX}:shareToken/files/:fileId`, async (request) => {
+    const share = openShare(request)
+    if (!share.allow_upload || !share.folder_id) throw new ApiError(403, 'UPLOAD_DISABLED', 'Uploads are disabled for this link.')
+    const receipt = request.headers['x-upload-receipt']
+    const row = db.prepare('SELECT id, original_name, size_bytes, uploaded_at, upload_share_id, guest_receipt_hash FROM files WHERE space_id = ? AND public_id = ? AND deleted_at IS NULL').get(share.space_id, (request.params as { fileId: string }).fileId) as { id: string; original_name: string; size_bytes: number; uploaded_at: string; upload_share_id: string | null; guest_receipt_hash: string | null } | undefined
+    const hash = typeof receipt === 'string' && receipt.length >= 16 && receipt.length <= 128 ? createHash('sha256').update(receipt).digest('hex') : ''
+    // Every failure looks the same: nothing tells a stranger which files exist or whose they are.
+    if (!row || row.upload_share_id !== share.id || !row.guest_receipt_hash || !hash || !safeEqual(hash, row.guest_receipt_hash)) throw new ApiError(404, 'FILE_NOT_FOUND', 'This file does not exist.')
+    if (Date.now() - Date.parse(row.uploaded_at) > GUEST_UNDO_MS) throw new ApiError(403, 'UNDO_EXPIRED', 'This upload can no longer be removed.')
+    const now = new Date().toISOString()
+    db.transaction(() => {
+      db.prepare('UPDATE files SET deleted_at = ?, guest_receipt_hash = NULL, unseen = 0 WHERE id = ?').run(now, row.id)
+      db.prepare('UPDATE share_links SET upload_count = MAX(0, upload_count - 1), upload_bytes = MAX(0, upload_bytes - ?) WHERE id = ?').run(row.size_bytes, share.id)
+    })()
+    recordEvent(share, request, 'delete', row.original_name)
+    logActivity(db, { actor: 'share' }, { action: 'trash', spaceId: share.space_id, target: row.original_name }, request.ip)
+    return { removed: true }
   })
 }

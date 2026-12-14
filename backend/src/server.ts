@@ -26,13 +26,14 @@ import { binaryAvailable } from './media/exec'
 import { createPasswordVerifier } from './auth/password'
 import { cleanupSessions, createSession, findSessionByHash, hashToken, isSessionValid, newCsrfToken, newSessionToken, revokeSession, touchSession } from './auth/sessions'
 import { backfillSlugs } from './slug'
-import { FILE_SELECT, fileResponse, SPACE_SELECT, type FileRow, type SpaceRow } from './files/model'
+import { chunked, FILE_SELECT, fileResponse, SPACE_SELECT, type FileRow, type SpaceRow } from './files/model'
 import { sendStoredFile, sendThumbnail } from './files/stream'
 import { registerDriveRoutes } from './files/drive-routes'
 import { registerShareRoutes } from './shares/routes'
 import { registerRequestRoutes } from './uploads/requests'
 import { actorOf, deviceLabel, logActivity } from './activity'
-import { resendSender, runDigest } from './notify'
+import { renderTestMail, resendSender, runDigest } from './notify'
+import { maskEmail } from './auth/two-factor'
 import { createTwoFactor } from './auth/two-factor'
 import { lockSpace, ownerConfigured, spaceAccess, unlockSpace, type AccessSession } from './auth/access'
 import { registerOAuth } from './mcp/oauth'
@@ -120,7 +121,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   app.register(cors, {
     origin: (origin, callback) => callback(null, !origin || settings.frontendOrigins.includes(origin)),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Range', 'X-Checksum-Sha256', 'X-CSRF-Token'],
+    allowedHeaders: ['Content-Type', 'Range', 'X-Checksum-Sha256', 'X-CSRF-Token', 'X-Upload-Receipt'],
     credentials: true,
     maxAge: 86400,
   })
@@ -251,9 +252,11 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   app.addHook('onClose', () => clearInterval(authSessionInterval))
 
   // E-mail digest of uploads by others (Resend); off unless a key and a recipient are configured.
-  if (settings.resendApiKey && settings.notifyEmailTo) {
-    const send = resendSender(settings.resendApiKey, settings.resendFromEmail, settings.notifyEmailTo)
-    const appUrl = settings.publicAppUrl || settings.frontendOrigins.find((origin) => origin.includes('tarhely')) || settings.frontendOrigins[0] || ''
+  const digestAppUrl = settings.publicAppUrl || settings.frontendOrigins.find((origin) => origin.includes('tarhely')) || settings.frontendOrigins[0] || ''
+  const digestSend = settings.resendApiKey && settings.notifyEmailTo ? resendSender(settings.resendApiKey, settings.resendFromEmail, settings.notifyEmailTo) : null
+  if (digestSend) {
+    const send = digestSend
+    const appUrl = digestAppUrl
     let sending = false
     const digest = async () => {
       if (sending) return
@@ -611,6 +614,39 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   app.get('/api/v1/spaces/:token', async (request) => {
     const found = requireSpace((request.params as { token: string }).token)
     return { token: found.public_token, name: found.name, createdAt: found.created_at, updatedAt: found.updated_at }
+  })
+
+  // ---- Upload e-mails: is it set up, and does it arrive? (owner only) ----
+  app.get('/api/v1/notifications', async (request, reply) => {
+    ownerOnly(request)
+    reply.header('Cache-Control', 'private, no-store')
+    const last = db.prepare('SELECT MAX(notified_at) AS at FROM activity_log WHERE notified_at IS NOT NULL').get() as { at: string | null }
+    const waiting = db.prepare("SELECT COALESCE(SUM(count), 0) AS count FROM activity_log WHERE notified_at IS NULL AND action = 'upload' AND actor IN ('request', 'share', 'member')").get() as { count: number }
+    return {
+      configured: Boolean(digestSend),
+      missing: [settings.resendApiKey ? null : 'RESEND_API_KEY', settings.notifyEmailTo ? null : 'NOTIFY_EMAIL_TO'].filter(Boolean),
+      recipient: settings.notifyEmailTo ? maskEmail(settings.notifyEmailTo) : null,
+      lastSentAt: last.at, waitingUploads: waiting.count, quietMinutes: Math.round(settings.notifyQuietMs / 60_000),
+    }
+  })
+  app.post('/api/v1/notifications/test', async (request) => {
+    ownerOnly(request)
+    if (!authRateLimit(request)) throw new ApiError(429, 'RATE_LIMITED', 'Too many attempts. Please try again shortly.')
+    if (!digestSend) throw new ApiError(409, 'NOTIFY_NOT_CONFIGURED', 'E-mail notifications are not configured on the server.')
+    try { await digestSend(renderTestMail(digestAppUrl), `tarhely-test-${randomUUID()}`) } catch (error) {
+      app.log.warn({ reason: error instanceof Error ? error.message : 'unknown' }, 'test e-mail failed')
+      throw new ApiError(502, 'NOTIFY_FAILED', 'The e-mail could not be sent. Check the Resend key and the sender address.')
+    }
+    return { sent: true, recipient: maskEmail(settings.notifyEmailTo) }
+  })
+
+  app.post('/api/v1/spaces/:token/files/seen', async (request) => {
+    const found = requireSpace((request.params as { token: string }).token)
+    const ids = (request.body as { ids?: unknown } | undefined)?.ids
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((id) => typeof id === 'string' && id.length <= 64)) throw new ApiError(400, 'INVALID_REQUEST', 'A list of file ids is required.')
+    let changed = 0
+    for (const part of chunked(ids as string[], 400)) changed += db.prepare(`UPDATE files SET unseen = 0 WHERE space_id = ? AND unseen = 1 AND public_id IN (${part.map(() => '?').join(',')})`).run(found.id, ...part).changes
+    return { seen: changed }
   })
 
   app.get('/api/v1/spaces/:token/files', async (request) => {

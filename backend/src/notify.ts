@@ -46,6 +46,23 @@ ${appUrl ? `<tr><td style="padding-top:20px"><a href="${escape(appUrl)}" style="
   return { subject, text, html }
 }
 
+/** A short mail to check that upload notifications reach the owner. */
+export function renderTestMail(appUrl: string): Mail {
+  const subject = 'Próba: működnek a feltöltési értesítések'
+  const body = 'Ha ezt a levelet látod, a tárhely értesít, amikor valaki megosztó vagy fájlkérő linken feltölt valamit. Egy menetről egy összesítő levél jön, kb. 10 perccel az utolsó feltöltés után.'
+  const text = [subject, '', body, '', appUrl ? `Megnyitás: ${appUrl}` : '', '', 'vizitor tárhely'].filter((line, index, all) => line !== '' || all[index - 1] !== '').join('\n')
+  const html = `<!doctype html><html lang="hu"><body style="margin:0;background:#0c0e11;padding:32px 16px;font-family:Inter,Segoe UI,Helvetica,Arial,sans-serif;color:#f1f1ec">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px">
+<tr><td style="font-size:20px;font-weight:600;color:#ff5c35;padding-bottom:4px">vizitor</td></tr>
+<tr><td style="font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#7d878e;padding-bottom:28px">tárhely</td></tr>
+<tr><td style="font-size:24px;line-height:1.25;font-weight:600;padding-bottom:16px">${escape(subject)}</td></tr>
+<tr><td style="font-size:15px;line-height:1.6;color:#c9ced1">${escape(body)}</td></tr>
+${appUrl ? `<tr><td style="padding-top:24px"><a href="${escape(appUrl)}" style="display:inline-block;background:#ff5c35;color:#1c1612;text-decoration:none;font-weight:600;font-size:14px;padding:11px 18px;border-radius:6px">Megnyitás</a></td></tr>` : ''}
+</table></td></tr></table></body></html>`
+  return { subject, text, html }
+}
+
 /** Sends one digest for everything that has gone quiet; marks it only after the mail went out. */
 export async function runDigest(db: Database.Database, send: SendMail, options: { now?: number; quietMs: number; appUrl: string }) {
   const items = pendingDigest(db, options.now ?? Date.now(), options.quietMs)

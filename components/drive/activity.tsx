@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowRightLeft, ChevronDown, Fingerprint, FolderPlus, In
 import { listActivity, listSessions, revokeOtherSessions, revokeSession, type ActivityEntry, type SessionInfo } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 import { SecurityPanel } from './security'
+import { NotificationsPanel } from './notifications'
 
 const time = new Intl.DateTimeFormat('hu-HU', { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('hu-HU', { month: 'long', day: 'numeric', weekday: 'long' })
@@ -110,6 +111,7 @@ export function ActivityView({ notify }: { notify: (message: string) => void }) 
   return <div className="mt-8 space-y-8">
     {error && <p role="alert" className="text-sm text-[#ff7a6b]">{error}</p>}
     <SecurityPanel notify={notify} onChange={load} />
+    <NotificationsPanel notify={notify} />
     <section className="vz-panel overflow-hidden" aria-labelledby="devices-title">
       <div className="vz-bar flex items-center gap-3 px-3.5 py-2.5">
         <h2 id="devices-title" className="vz-path flex-1 px-3 py-1">bejelentkezett eszközök</h2>

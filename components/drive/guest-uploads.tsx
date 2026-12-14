@@ -17,13 +17,15 @@ export type GuestUploadItem = {
   folderId: string | null; folderName?: string
   /** Refused before upload (type, size): retrying cannot help. */
   final?: boolean
+  /** Once stored: its id, and the receipt that lets this uploader take it back (share links). */
+  fileId?: string; receipt?: string
 }
 
 type Options = {
   /** Upload token with its route prefix (REQUEST_TOKEN_PREFIX / SHARE_TOKEN_PREFIX). */
   token: string
   uploaderName: () => string
-  onUploaded?: (item: GuestUploadItem) => void
+  onUploaded?: (item: GuestUploadItem, result?: { file: { id: string; name: string }; receipt?: string }) => void
 }
 
 export function useGuestUploads({ token, uploaderName, onUploaded }: Options) {
@@ -47,7 +49,7 @@ export function useGuestUploads({ token, uploaderName, onUploaded }: Options) {
       onProgress: (bytes) => update(next.id, { progress: next.file.size ? Math.min(99, Math.round((bytes / next.file.size) * 100)) : 0 }),
       onStatus: (status) => { if (status === 'paused') update(next.id, { status: 'paused' }); else if (status === 'uploading') update(next.id, { status: 'uploading' }) },
       onPersist: () => {}, onDeletePersist: () => {},
-      onFile: () => { update(next.id, { status: 'done', progress: 100 }); options.current.onUploaded?.(next) },
+      onFile: (result) => { update(next.id, { status: 'done', progress: 100, fileId: result?.file.id, receipt: result?.receipt }); options.current.onUploaded?.(next, result) },
       onError: (message) => update(next.id, { status: 'failed', error: message }),
       onDone: () => { engines.current.delete(next.id); running.current = false; window.setTimeout(() => pumpRef.current(), 0) },
     }, undefined, options.current.uploaderName().trim() || undefined)
@@ -78,6 +80,8 @@ export function useGuestUploads({ token, uploaderName, onUploaded }: Options) {
     for (const item of itemsRef.current) if (item.status === 'done' && item.preview) URL.revokeObjectURL(item.preview)
     commit(itemsRef.current.filter((entry) => entry.status !== 'done'))
   }
+  /** Forget a finished item (e.g. after its file was taken back). */
+  const forget = (id: string) => remove(id)
   const pause = (id: string) => engines.current.get(id)?.pause()
   const resume = (id: string) => engines.current.get(id)?.resume()
 
@@ -95,10 +99,10 @@ export function useGuestUploads({ token, uploaderName, onUploaded }: Options) {
   const pending = items.filter((item) => item.status === 'queued' || item.status === 'uploading' || item.status === 'paused').length
   const failed = items.length - done - pending
   const active = items.find((item) => item.status === 'uploading' || item.status === 'paused')
-  return { items, add, retry, remove, clearFinished, pause, resume, busy, done, pending, failed, active }
+  return { items, add, retry, remove, forget, clearFinished, pause, resume, busy, done, pending, failed, active }
 }
 
-export function GuestUploadList({ items, onRetry, onRemove, showTarget = false }: { items: GuestUploadItem[]; onRetry: (id: string) => void; onRemove: (id: string) => void; showTarget?: boolean }) {
+export function GuestUploadList({ items, onRetry, onRemove, showTarget = false, onUndo, canUndo }: { items: GuestUploadItem[]; onRetry: (id: string) => void; onRemove: (id: string) => void; showTarget?: boolean; onUndo?: (item: GuestUploadItem) => void; canUndo?: (item: GuestUploadItem) => boolean }) {
   return <ul className="space-y-1.5">{items.map((item) => <li key={item.id} className="flex items-center gap-3 rounded-[10px] border border-[#ffffff0d] bg-[#111419] p-2.5 pr-3">
     <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-[#0c0e11]">{item.preview ? <img src={item.preview} alt="" className="size-full object-cover" /> : <FileGlyph name={item.file.name} size="sm" />}</span>
     <div className="min-w-0 flex-1">
@@ -107,7 +111,8 @@ export function GuestUploadList({ items, onRetry, onRemove, showTarget = false }
         : <div className="mt-1.5 flex items-center gap-2"><div className="h-[3px] flex-1 overflow-hidden rounded-full bg-[#ffffff12]"><div className={`h-full rounded-full transition-[width] duration-300 ${item.status === 'done' ? 'bg-[#4fbf8b]' : 'bg-[#ff5c35]'}`} style={{ width: `${item.progress}%` }} /></div><span className="w-24 shrink-0 text-right text-[0.6875rem] tabular-nums text-[#7d878e]">{item.status === 'done' ? formatBytes(item.file.size) : item.status === 'queued' ? 'Várakozik' : item.status === 'paused' ? 'Szünetel' : `${item.progress}%`}</span></div>}
       {showTarget && item.folderName && item.status !== 'failed' && <p className="mt-1 truncate text-[0.6875rem] text-[#6b747b]">ide: {item.folderName}</p>}
     </div>
-    {item.status === 'done' ? <Check className="size-4 shrink-0 text-[#4fbf8b]" aria-label="Feltöltve" />
+    {item.status === 'done' && onUndo && item.receipt && (canUndo?.(item) ?? true) ? <button onClick={() => onUndo(item)} className="shrink-0 rounded-full px-2.5 py-1 text-xs text-[#ff8a6b] hover:bg-[#ff5c3514]">Visszavonás</button>
+      : item.status === 'done' ? <Check className="size-4 shrink-0 text-[#4fbf8b]" aria-label="Feltöltve" />
       : item.status === 'uploading' ? <Loader2 className="size-4 shrink-0 animate-spin text-[#7d878e]" aria-hidden />
       : item.status === 'failed' && !item.final && retryable(item.error) ? <button onClick={() => onRetry(item.id)} aria-label="Újra" title="Újra" className="flex size-8 items-center justify-center rounded-full text-[#9aa4aa] hover:bg-[#ffffff0d]"><RotateCcw className="size-3.5" /></button>
       : item.status === 'queued' || item.status === 'failed' ? <button onClick={() => onRemove(item.id)} aria-label="Eltávolítás" title="Eltávolítás" className="flex size-8 items-center justify-center rounded-full text-[#9aa4aa] hover:bg-[#ffffff0d]"><X className="size-3.5" /></button> : null}

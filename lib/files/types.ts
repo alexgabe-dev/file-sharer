@@ -25,6 +25,8 @@ export type SharedFile = {
   starred?: boolean
   updatedAt?: number
   deletedAt?: number
+  /** Uploaded by a guest and not opened by the owner yet. */
+  isNew?: boolean
 }
 
 export type Folder = { id: string; name: string; tone: string; parentId?: string | null; starred?: boolean; updatedAt?: number; deletedAt?: number }

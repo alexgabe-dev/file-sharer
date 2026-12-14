@@ -34,6 +34,8 @@ export type FinalizeInput = {
   uploaderName?: string | null
   /** The file must land in `folderInternalId`; if it was trashed meanwhile, fail instead of using the root. */
   requireFolder?: boolean
+  /** Uploaded by a guest (share or file request link): marked new until the owner opens it. */
+  guest?: { shareId?: string | null; receiptHash?: string | null }
 }
 
 /**
@@ -83,6 +85,7 @@ export function finalizeUploadedFile(input: FinalizeInput): { publicId: string; 
       const slug = generateSlug(name, (candidate) => Boolean(db.prepare('SELECT 1 FROM files WHERE slug = ?').get(candidate)))
       db.prepare('INSERT INTO files (id, public_id, space_id, folder_id, original_name, storage_key, mime_type, size_bytes, uploaded_at, uploader_name, status, width, height, duration_seconds, thumbnail_storage_key, deleted_at, slug) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?)')
         .run(internalId, publicId, input.spaceId, folderId, name, storageKey, input.mimeType, input.sizeBytes, now, input.uploaderName ?? null, status, slug)
+      if (input.guest) db.prepare('UPDATE files SET unseen = 1, upload_share_id = ?, guest_receipt_hash = ? WHERE id = ?').run(input.guest.shareId ?? null, input.guest.receiptHash ?? null, internalId)
       if (input.sessionId) db.prepare("UPDATE upload_sessions SET status = 'complete', updated_at = ? WHERE id = ?").run(now, input.sessionId)
     })()
   } catch (error) {

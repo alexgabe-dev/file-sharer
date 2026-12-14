@@ -5,9 +5,9 @@ export type SpaceSummary = { token: string; name: string; kind: 'drive' | 'vault
 export type Usage = { usedBytes: number; fileCount: number; trashBytes: number; trashCount: number; quotaBytes: number; maxFiles: number; maxUploadBytes: number; total?: { usedBytes: number; fileCount: number; trashBytes: number; diskFreeBytes: number | null } | null }
 export type ShareLink = {
   id: string; token: string; kind: 'file' | 'folder'; targetId: string | null; targetName: string
-  hasPassword: boolean; allowDownload: boolean; allowUpload: boolean; uploadCount: number; lastUploadAt: string | null; expiresAt: string | null; createdAt: string; accessCount: number; lastAccessedAt: string | null
+  hasPassword: boolean; allowDownload: boolean; allowUpload: boolean; uploadCount: number; uploadBytes: number; maxUploadFiles: number | null; maxUploadBytes: number | null; downloadCount: number; lastUploadAt: string | null; expiresAt: string | null; createdAt: string; accessCount: number; lastAccessedAt: string | null
 }
-export type ShareOptions = { expiresInDays?: number | null; password?: string | null; allowDownload?: boolean; allowUpload?: boolean }
+export type ShareOptions = { expiresInDays?: number | null; password?: string | null; allowDownload?: boolean; allowUpload?: boolean; maxUploadFiles?: number | null; maxUploadBytes?: number | null }
 
 const space = (token: string) => `/api/v1/spaces/${encodeURIComponent(token)}`
 
@@ -53,7 +53,7 @@ export const shareUrl = (shareToken: string) => `${typeof window === 'undefined'
 export type PublicShareFile = Omit<ApiFile, 'slug' | 'starred' | 'deletedAt'>
 export type PublicShareFolder = { id: string; name: string; parentId: string | null }
 export type PublicShare = {
-  share: { name: string; kind: 'file' | 'folder'; allowDownload: boolean; allowUpload: boolean; expiresAt: string | null; rootFolderId?: string; maxFileBytes?: number; chunkSizeBytes?: number }
+  share: { name: string; kind: 'file' | 'folder'; allowDownload: boolean; allowUpload: boolean; expiresAt: string | null; rootFolderId?: string; maxFileBytes?: number; chunkSizeBytes?: number; undoSeconds?: number; remainingFiles?: number | null; remainingBytes?: number | null }
   file?: PublicShareFile
   folders?: PublicShareFolder[]
   files?: PublicShareFile[]
@@ -104,3 +104,13 @@ export const passkeyRegistrationOptions = () => apiJson<unknown>('/api/v1/passke
 export const addPasskey = (response: unknown, name: string) => apiJson<SecurityState & { passkey: PasskeyInfo }>('/api/v1/passkeys', { body: { response, name } })
 export const renamePasskey = (id: string, name: string) => apiJson<SecurityState>(`/api/v1/passkeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name } })
 export const removePasskey = (id: string) => apiDelete<SecurityState>(`/api/v1/passkeys/${encodeURIComponent(id)}`)
+
+// ---- Link statistics, guest undo, "new" badges, upload e-mails ----
+export type ShareEvent = { at: string; kind: 'open' | 'download' | 'upload' | 'delete'; count: number; detail: string | null; device: string | null; ip: string | null }
+export type ShareStats = { totals: { opens: number; visitors: number; downloads: number; uploads: number; uploadBytes: number }; events: ShareEvent[] }
+export const getShareStats = (token: string, id: string) => apiGet<ShareStats>(`${space(token)}/shares/${encodeURIComponent(id)}/events`)
+export const removeOwnUpload = (shareToken: string, fileId: string, receipt: string) => apiDelete<{ removed: boolean }>(`${publicBase(shareToken)}/files/${encodeURIComponent(fileId)}`, undefined, { 'X-Upload-Receipt': receipt })
+export const markFilesSeen = (token: string, ids: string[]) => apiJson<{ seen: number }>(`${space(token)}/files/seen`, { body: { ids } })
+export type NotificationState = { configured: boolean; missing: string[]; recipient: string | null; lastSentAt: string | null; waitingUploads: number; quietMinutes: number }
+export const getNotifications = () => apiGet<NotificationState>('/api/v1/notifications')
+export const sendTestNotification = () => apiJson<{ sent: boolean; recipient: string }>('/api/v1/notifications/test', { body: {} })

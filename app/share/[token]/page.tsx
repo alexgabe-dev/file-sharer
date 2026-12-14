@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { useParams } from 'next/navigation'
 import { Check, ChevronLeft, ChevronUp, Download, FolderOpen, Loader2, Plus, Upload, X } from 'lucide-react'
 import { ApiError, SHARE_TOKEN_PREFIX } from '@/lib/api/client'
-import { getPublicShare, publicContentUrl, publicPreviewUrl, publicThumbnailUrl, publicZipUrl, unlockPublicShare, type PublicShare, type PublicShareFile } from '@/lib/drive/api'
+import { getPublicShare, publicContentUrl, removeOwnUpload, publicPreviewUrl, publicThumbnailUrl, publicZipUrl, unlockPublicShare, type PublicShare, type PublicShareFile } from '@/lib/drive/api'
 import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive/format'
 import type { Folder, SharedFile } from '@/lib/files/types'
 import { downloadFile } from '@/lib/files/share'
@@ -12,16 +12,23 @@ import { mediaSrc } from '@/lib/files/media-src'
 import { FileViewer } from '@/components/shared-files/viewer'
 import { Logo } from '@/components/drive/chrome'
 import { PasswordScreen } from '@/components/drive/drive-root'
-import { FileCard, FolderCard } from '@/components/drive/items'
-import { droppedFiles, GuestUploadList, useGuestUploads } from '@/components/drive/guest-uploads'
+import { FileCard, FolderCard, NameBadge } from '@/components/drive/items'
+import { droppedFiles, GuestUploadList, useGuestUploads, type GuestUploadItem } from '@/components/drive/guest-uploads'
+import { readReceipts, writeReceipts, type Receipt } from '@/lib/drive/guest-receipts'
 import { Modal } from '@/components/drive/dialogs'
 import { FileGlyph } from '@/components/drive/file-icon'
 
 const NAME_KEY = 'vz-guest-name'
+const allowUploadFlag = (data: PublicShare | null) => Boolean(data?.share.allowUpload && data.share.kind === 'folder')
+/** The share sheet can take files (iOS/Android): then "save to Photos" is one tap. */
+const canShareFiles = () => {
+  try { return typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] }) } catch { return false }
+}
+const SHARE_SHEET_MAX_BYTES = 750 * 1024 ** 2
 const GRID = 'grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] sm:gap-3'
 
 /** Floating progress pill: one line while it works, the list on demand. */
-function UploadTray({ uploads, notice, onDismiss }: { uploads: ReturnType<typeof useGuestUploads>; notice: string; onDismiss: () => void }) {
+function UploadTray({ uploads, notice, onDismiss, onUndo, canUndo }: { uploads: ReturnType<typeof useGuestUploads>; notice: string; onDismiss: () => void; onUndo?: (item: GuestUploadItem) => void; canUndo?: (item: GuestUploadItem) => boolean }) {
   const [open, setOpen] = useState(false)
   const { items, done, pending, failed } = uploads
   const live = items.filter((item) => !item.final)
@@ -32,7 +39,7 @@ function UploadTray({ uploads, notice, onDismiss }: { uploads: ReturnType<typeof
   const title = working ? `Feltöltés · ${done + 1}/${done + pending}` : items.length === 0 ? notice : failed > 0 ? `${done} feltöltve · ${failed} sikertelen` : `${done} fájl feltöltve`
   return <div className="vz-upload-tray fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(.75rem+var(--sab))]">
     <div className="w-full max-w-md overflow-hidden rounded-[18px] border border-[#ffffff14] bg-[#161a20e6] shadow-[0_20px_60px_-15px_#000] backdrop-blur-xl">
-      {open && items.length > 0 && <div className="max-h-[50dvh] overflow-y-auto border-b border-[#ffffff0d] p-2"><GuestUploadList items={items} onRetry={uploads.retry} onRemove={uploads.remove} /></div>}
+      {open && items.length > 0 && <div className="max-h-[50dvh] overflow-y-auto border-b border-[#ffffff0d] p-2"><GuestUploadList items={items} onRetry={uploads.retry} onRemove={uploads.remove} onUndo={onUndo} canUndo={canUndo} /></div>}
       <div className="flex items-center gap-3 px-4 py-3">
         <span className={`flex size-8 shrink-0 items-center justify-center rounded-full ${working ? 'bg-[#ff5c351f] text-[#ff5c35]' : failed > 0 || items.length === 0 ? 'bg-[#f2b36b1f] text-[#f2b36b]' : 'bg-[#4fbf8b1f] text-[#4fbf8b]'}`}>{working ? <Loader2 className="size-4 animate-spin" /> : failed > 0 || items.length === 0 ? <Upload className="size-4" /> : <Check className="size-4" strokeWidth={2.5} />}</span>
         <div className="min-w-0 flex-1">
@@ -112,8 +119,34 @@ export default function SharePage() {
   const uploads = useGuestUploads({
     token: `${SHARE_TOKEN_PREFIX}${token}`,
     uploaderName: () => nameRef.current,
-    onUploaded: () => { window.clearTimeout(refreshTimer.current); refreshTimer.current = window.setTimeout(() => void load(true), 700) },
+    onUploaded: (_item, result) => {
+      if (result?.receipt) setMine((current) => { const next = { ...current, [result.file.id]: { receipt: result.receipt as string, at: Date.now() } }; writeReceipts(token, next); return next })
+      window.clearTimeout(refreshTimer.current); refreshTimer.current = window.setTimeout(() => void load(true), 700)
+    },
   })
+  // Files this browser uploaded here (badge), and which of them can still be taken back.
+  const [mine, setMine] = useState<Record<string, Receipt>>({})
+  useEffect(() => { setMine(readReceipts(token)) }, [token])
+  const [clock, setClock] = useState(() => Date.now())
+  useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 15_000); return () => window.clearInterval(timer) }, [])
+  const undoMs = (data?.share.undoSeconds ?? 0) * 1000
+  const canUndo = (fileId: string) => Boolean(mine[fileId] && allowUploadFlag(data) && clock - mine[fileId].at < undoMs - 5_000)
+  const takeBack = async (fileIds: string[]) => {
+    let failed = 0
+    for (const id of fileIds) {
+      try { await removeOwnUpload(token, id, mine[id].receipt) } catch { failed += 1; continue }
+      setMine((current) => { const { [id]: _gone, ...rest } = current; writeReceipts(token, rest); return rest })
+      for (const item of uploads.items) if (item.fileId === id) uploads.forget(item.id)
+    }
+    setNotice(failed ? `${failed} fájlt már nem lehetett visszavonni.` : '')
+    await load(true)
+  }
+
+  // ---- Select several files: save them to the phone (share sheet) or download them ----
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const stopSelecting = () => { setSelecting(false); setPicked(new Set()); setSaving({ phase: 'idle' }) }
+  const [saving, setSaving] = useState<{ phase: 'idle' } | { phase: 'preparing'; done: number; total: number } | { phase: 'ready'; files: File[] } | { phase: 'failed' }>({ phase: 'idle' })
   useEffect(() => () => window.clearTimeout(refreshTimer.current), [])
   const picker = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
@@ -137,7 +170,7 @@ export default function SharePage() {
     return out
   }, [current, folderById, rootId])
 
-  const allowUpload = Boolean(data?.share.allowUpload && data.share.kind === 'folder')
+  const allowUpload = allowUploadFlag(data)
   const currentName = current ? folderById.get(current)?.name ?? data?.share.name ?? '' : data?.share.name ?? ''
   const maxFileBytes = data?.share.maxFileBytes ?? Infinity
   const addUploads = (list: File[]) => {
@@ -174,10 +207,46 @@ export default function SharePage() {
   const parent = trail.length > 1 ? trail[trail.length - 2] : null
   const counts = [shownFolders.length > 0 ? `${shownFolders.length} mappa` : null, shownFiles.length > 0 || shownFolders.length === 0 ? `${shownFiles.length} fájl` : null].filter(Boolean).join(' · ')
   const meta = [single ? formatBytes(single.sizeBytes) : counts, data.share.expiresAt ? formatExpiry(data.share.expiresAt).toLowerCase() : null].filter(Boolean).join(' · ')
+  // Only files can be picked: ones that may be downloaded, or the visitor's own (to take back).
+  const selectable = shownFiles.filter((file) => allowDownload || mine[file.id])
+  const pickedFiles = shownFiles.filter((file) => picked.has(file.id))
+  const pickedBytes = pickedFiles.reduce((sum, file) => sum + file.sizeBytes, 0)
+  const allMedia = pickedFiles.length > 0 && pickedFiles.every((file) => file.kind === 'image' || file.kind === 'video')
+  const shareSheet = canShareFiles() && pickedBytes <= SHARE_SHEET_MAX_BYTES
+  const undoable = pickedFiles.length > 0 && pickedFiles.every((file) => canUndo(file.id))
+  const save = async () => {
+    if (!allowDownload || pickedFiles.length === 0) return
+    if (saving.phase === 'ready') {
+      try { await navigator.share({ files: saving.files }); stopSelecting() } catch (error) { if (!(error instanceof DOMException && error.name === 'AbortError')) setSaving({ phase: 'failed' }) }
+      return
+    }
+    if (!shareSheet) {
+      // No share sheet (desktop): one download each, spaced so the browser lets them through.
+      for (const [index, file] of pickedFiles.entries()) window.setTimeout(() => zip(publicContentUrl(token, file.id, true)), index * 450)
+      stopSelecting()
+      return
+    }
+    // The share sheet needs the files in hand; a second tap opens it (browsers require a fresh tap).
+    const ready: File[] = []
+    setSaving({ phase: 'preparing', done: 0, total: pickedFiles.length })
+    try {
+      for (const file of pickedFiles) {
+        const response = await fetch(publicContentUrl(token, file.id, true), { credentials: 'include' })
+        if (!response.ok) throw new Error(String(response.status))
+        const blob = await response.blob()
+        ready.push(new File([blob], file.name, { type: file.mimeType || blob.type }))
+        setSaving({ phase: 'preparing', done: ready.length, total: pickedFiles.length })
+      }
+      setSaving({ phase: 'ready', files: ready })
+    } catch { setSaving({ phase: 'failed' }) }
+  }
+
   const pill = 'inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-[0.9375rem] font-medium transition active:scale-[0.98]'
 
   return <main className="min-h-dvh bg-[#0c0e11] text-[#f1f1ec]" {...dragEvents}>
-    <header className="mx-auto flex h-16 max-w-6xl items-center px-5 sm:h-20 sm:px-8"><Logo /></header>
+    <header className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:h-20 sm:px-8"><Logo />
+      {!single && selectable.length > 0 && <button onClick={() => selecting ? stopSelecting() : setSelecting(true)} className="rounded-full px-3 py-1.5 text-[0.9375rem] font-medium text-[#ff5c35] hover:bg-[#ff5c3514] active:opacity-60">{selecting ? 'Kész' : 'Kijelölés'}</button>}
+    </header>
     <div className="mx-auto max-w-6xl px-5 pb-36 pt-3 sm:px-8 sm:pt-8">
       {trail.length > 0 && <button onClick={() => setFolderId(parent ? parent.id : null)} className="-ml-1.5 mb-3 inline-flex max-w-full items-center gap-0.5 rounded-full py-1 pl-0.5 pr-2.5 text-[0.9375rem] text-[#ff5c35] active:opacity-60"><ChevronLeft className="size-5 shrink-0" /><span className="truncate">{parent ? parent.name : data.share.name}</span></button>}
       <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
@@ -196,11 +265,13 @@ export default function SharePage() {
           {single.kind === 'image' && single.src ? <img src={single.src} alt={single.name} decoding="async" className="size-full object-contain object-center" /> : single.thumbnailUrl ? <img src={single.thumbnailUrl} alt="" decoding="async" className="size-full object-contain object-center" /> : <FileGlyph name={single.name} size="lg" />}
         </div>
         <p className="truncate border-t border-[#ffffff0a] px-4 py-3 text-sm text-[#c9ced1]">{single.name}</p>
-      </button> : <div className="vz-public mt-8 space-y-2.5 sm:mt-10" onClick={(event) => {
+      </button> : <div className="vz-public mt-8 space-y-2.5 sm:mt-10" data-selecting={selecting || undefined} onClick={(event) => {
         if (event.detail > 1) return // a double click must not open the next level / viewer twice
         const key = (event.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key
         if (!key) return
-        if (key.startsWith('d:')) setFolderId(key.slice(2)); else setViewerId(key.slice(2))
+        if (key.startsWith('d:')) { setPicked(new Set()); setFolderId(key.slice(2)) }
+        else if (selecting) setPicked((current) => { const next = new Set(current); if (next.has(key.slice(2))) next.delete(key.slice(2)); else next.add(key.slice(2)); return next })
+        else setViewerId(key.slice(2))
       }}>
         {shownFolders.length === 0 && shownFiles.length === 0 && <div className="flex flex-col items-center py-20 text-center">
           <span className="flex size-16 items-center justify-center rounded-full bg-[#ffffff08] text-[#5c656c]"><FolderOpen className="size-7" strokeWidth={1.5} /></span>
@@ -208,7 +279,7 @@ export default function SharePage() {
           {allowUpload && <p className="mt-1 text-sm text-[#7d878e]">Tölts fel bele elsőként.</p>}
         </div>}
         {shownFolders.length > 0 && <div className={GRID}>{shownFolders.map((folder) => <FolderCard key={folder.id} folder={folder} selected={false} draggable={false} />)}</div>}
-        {shownFiles.length > 0 && <div className={GRID}>{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={false} draggable={false} />)}</div>}
+        {shownFiles.length > 0 && <div className={GRID}>{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={picked.has(file.id)} draggable={false} badge={mine[file.id] ? <NameBadge tone="muted">Saját</NameBadge> : undefined} />)}</div>}
       </div>}
     </div>
 
@@ -223,7 +294,18 @@ export default function SharePage() {
       </Modal>
     </>}
 
-    {(uploads.items.length > 0 || notice) && <UploadTray uploads={uploads} notice={notice} onDismiss={() => { setNotice(''); uploads.clearFinished(); for (const item of uploads.items) if (item.status === 'failed') uploads.remove(item.id) }} />}
+    {selecting && <div className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(.75rem+var(--sab))]">
+      <div className="flex w-full max-w-md items-center gap-2 rounded-[18px] border border-[#ffffff14] bg-[#161a20e6] p-2 pl-4 shadow-[0_20px_60px_-15px_#000] backdrop-blur-xl">
+        <p className="min-w-0 flex-1 truncate text-sm" aria-live="polite">{saving.phase === 'preparing' ? `Előkészítés · ${saving.done}/${saving.total}` : saving.phase === 'failed' ? <span className="text-[#ff7a6b]">Nem sikerült. Próbáld újra.</span> : pickedFiles.length === 0 ? 'Koppints a fájlokra' : saving.phase === 'ready' ? `${pickedFiles.length} fájl kész` : `${pickedFiles.length} kijelölve`}</p>
+        {undoable && <button onClick={() => { const ids = pickedFiles.map((file) => file.id); stopSelecting(); void takeBack(ids) }} className="h-10 shrink-0 rounded-full px-3.5 text-sm text-[#ff8a6b] hover:bg-[#ff5c3514]">Visszavonás</button>}
+        {allowDownload && <button disabled={pickedFiles.length === 0 || saving.phase === 'preparing'} onClick={() => void save()} className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-[#ff5c35] px-4 text-sm font-medium text-[#1c1612] transition hover:bg-[#ff744f] disabled:opacity-40">
+          {saving.phase === 'preparing' ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+          {saving.phase === 'ready' ? (allMedia ? 'Mentés a Fotókba' : 'Megosztás') : shareSheet ? 'Mentés' : 'Letöltés'}
+        </button>}
+      </div>
+    </div>}
+
+    {!selecting && (uploads.items.length > 0 || notice) && <UploadTray uploads={uploads} notice={notice} onUndo={(item) => { if (item.fileId && canUndo(item.fileId)) void takeBack([item.fileId]) }} canUndo={(item) => Boolean(item.fileId && canUndo(item.fileId))} onDismiss={() => { setNotice(''); uploads.clearFinished(); for (const item of uploads.items) if (item.status === 'failed') uploads.remove(item.id) }} />}
 
     {dragging && <div aria-hidden className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#0c0e11cc] p-6 backdrop-blur-sm">
       <div className="flex w-full max-w-lg flex-col items-center gap-3 rounded-[18px] border-2 border-dashed border-[#ff5c35] bg-[#ff5c350d] px-6 py-14 text-center">

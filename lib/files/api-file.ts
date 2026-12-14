@@ -29,5 +29,6 @@ export function apiFileToShared(token: string, file: ApiFile): SharedFile {
     updatedAt: Date.parse(file.updatedAt ?? file.uploadedAt),
     deletedAt: file.deletedAt ? Date.parse(file.deletedAt) : undefined,
     uploaderName: file.uploaderName ?? undefined,
+    isNew: Boolean(file.isNew),
   }
 }

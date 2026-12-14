@@ -1,13 +1,14 @@
 'use client'
 
 import { Dialog } from '@base-ui/react/dialog'
-import { AlertTriangle, Check, ChevronRight, Copy, Download, HardDrive, Inbox, Link2, Loader2, Lock, LockOpen, ShieldAlert, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, BarChart3, Check, ChevronRight, Copy, Download, QrCode, HardDrive, Inbox, Link2, Loader2, Lock, LockOpen, ShieldAlert, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Folder } from '@/lib/files/types'
 import { FolderGlyph } from './file-icon'
 import { compareNames, formatExpiry } from '@/lib/drive/format'
 import { createRequest, createShare, createVault, deleteVault, listFolders, listRequests, listShares, unlockSpace, requestUrl, revokeRequest, revokeShare, shareUrl, updateShare, updateVault, type ShareLink, type SpaceSummary, type UploadRequest } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
+import { DEFAULT_LIMIT, LimitSelect, LinkQr, LinkStats, limitOf } from './share-extras'
 
 export function Modal({ open, onOpenChange, title, description, children, wide = false, initialFocus }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: ReactNode; children: ReactNode; wide?: boolean | 'xl'; initialFocus?: React.RefObject<HTMLElement | null> }) {
   return <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -167,6 +168,8 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
   const [password, setPassword] = useState('')
   const [allowDownload, setAllowDownload] = useState(true)
   const [allowUpload, setAllowUpload] = useState(false)
+  const [limit, setLimit] = useState(DEFAULT_LIMIT)
+  const [panel, setPanel] = useState<{ id: string; kind: 'qr' | 'stats' } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
@@ -174,7 +177,7 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
   useEffect(() => {
     if (!open || !target) return
     let active = true
-    setLinks(null); setPassword(''); setDays(7); setAllowDownload(true); setAllowUpload(false); setError('')
+    setLinks(null); setPassword(''); setDays(7); setAllowDownload(true); setAllowUpload(false); setLimit(DEFAULT_LIMIT); setPanel(null); setError('')
     listShares(spaceToken).then((all) => { if (active) setLinks(all.filter((link) => link.targetId === target.id)) }).catch(() => { if (active) { setLinks([]); setError('A linkek nem tölthetők be.') } })
     return () => { active = false }
   }, [open, target, spaceToken])
@@ -191,7 +194,7 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
     if (!target) return
     setBusy(true); setError('')
     try {
-      const { share } = await createShare(spaceToken, target.kind === 'file' ? { fileId: target.id } : { folderId: target.id }, { expiresInDays: days, password: password || null, allowDownload, ...(target.kind === 'folder' ? { allowUpload } : {}) })
+      const { share } = await createShare(spaceToken, target.kind === 'file' ? { fileId: target.id } : { folderId: target.id }, { expiresInDays: days, password: password || null, allowDownload, ...(target.kind === 'folder' ? { allowUpload, maxUploadFiles: limit.files, maxUploadBytes: limit.bytes } : {}) })
       setLinks((current) => [share, ...(current ?? [])])
       setPassword('')
       await copy(share)
@@ -229,6 +232,7 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
           <PermissionToggle checked={allowDownload} onChange={setAllowDownload} icon={<Download className="size-4" />} title="Letöltés engedélyezése" hint="Az eredeti fájlokat és a ZIP-et is letölthetik." />
           {target?.kind === 'folder' && <PermissionToggle checked={allowUpload} onChange={setAllowUpload} icon={<Upload className="size-4" />} title="Feltöltés engedélyezése" hint="Fájlokat tölthetnek fel ebbe a mappába és az almappáiba. Törölni, átnevezni vagy felülírni semmit nem tudnak." />}
         </div>
+        {allowUpload && target?.kind === 'folder' && <label className="mt-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">Feltöltési keret a linkre<LimitSelect value={limit.id} onChange={setLimit} /></label>}
         {allowUpload && target?.kind === 'folder' && !password && <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-[#f2b36b]"><ShieldAlert className="mt-px size-3.5 shrink-0" />Feltöltést engedő linkhez érdemes jelszót és lejáratot adni: aki a linket megkapja, a tárhelyedre tölthet fel.</p>}
       </fieldset>
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
@@ -240,6 +244,8 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
       {links === null ? <div className="mt-3 h-14 animate-pulse rounded-xl bg-secondary" /> : links.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Nincs aktív link.</p> : <ul className="mt-3 space-y-2">{links.map((link) => <li key={link.id} className="rounded-[10px] border border-border bg-[#111419] p-3">
         <div className="flex items-center gap-2">
           <input readOnly value={shareUrl(link.token)} onFocus={(event) => event.currentTarget.select()} aria-label="Megosztási link" className="h-9 min-w-0 flex-1 rounded-lg bg-secondary px-2.5 font-mono text-xs outline-none" />
+          <button onClick={() => setPanel((current) => current?.id === link.id && current.kind === 'qr' ? null : { id: link.id, kind: 'qr' })} aria-label="QR-kód" aria-pressed={panel?.id === link.id && panel.kind === 'qr'} title="QR-kód" className={`flex size-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-secondary ${panel?.id === link.id && panel.kind === 'qr' ? 'bg-secondary text-accent' : ''}`}><QrCode className="size-4" /></button>
+          <button onClick={() => setPanel((current) => current?.id === link.id && current.kind === 'stats' ? null : { id: link.id, kind: 'stats' })} aria-label="Statisztika" aria-pressed={panel?.id === link.id && panel.kind === 'stats'} title="Statisztika" className={`flex size-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-secondary ${panel?.id === link.id && panel.kind === 'stats' ? 'bg-secondary text-accent' : ''}`}><BarChart3 className="size-4" /></button>
           <button onClick={() => copy(link)} aria-label="Link másolása" className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-secondary">{copied === link.id ? <Check className="size-4 text-accent" /> : <Copy className="size-4" />}</button>
           <button onClick={() => revoke(link)} aria-label="Link visszavonása" className="flex size-9 shrink-0 items-center justify-center rounded-lg text-destructive hover:bg-destructive/10"><Trash2 className="size-4" /></button>
         </div>
@@ -247,13 +253,16 @@ export function ShareDialog({ open, onOpenChange, spaceToken, target, notify }: 
           <span>{formatExpiry(link.expiresAt)}</span>
           {link.hasPassword && <span className="inline-flex items-center gap-1"><Lock className="size-3" /> Jelszóval védett</span>}
           <span>{link.accessCount} megnyitás</span>
-          {link.allowUpload && <span className="inline-flex items-center gap-1"><Upload className="size-3" /> {link.uploadCount} feltöltés</span>}
+          {link.allowUpload && <span className="inline-flex items-center gap-1"><Upload className="size-3" /> {link.uploadCount}{link.maxUploadFiles !== null ? ` / ${link.maxUploadFiles}` : ''} feltöltés</span>}
+          {link.downloadCount > 0 && <span className="inline-flex items-center gap-1"><Download className="size-3" /> {link.downloadCount} letöltés</span>}
           <span className="ml-auto inline-flex flex-wrap items-center gap-x-3 gap-y-1">
             <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={link.allowDownload} onChange={(event) => patch(link, { allowDownload: event.target.checked })} className="size-3.5 accent-[var(--accent)]" /> Letölthető</label>
             {link.kind === 'folder' && <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={link.allowUpload} onChange={(event) => patch(link, { allowUpload: event.target.checked })} className="size-3.5 accent-[var(--accent)]" /> Feltölthető</label>}
           </span>
           {link.hasPassword && <button onClick={() => patch(link, { password: null })} className="underline-offset-2 hover:underline">Jelszó törlése</button>}
         </div>
+        {link.allowUpload && <label className="mt-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">Feltöltési keret<LimitSelect value={limitOf(link)?.id ?? 'custom'} onChange={(next) => patch(link, { maxUploadFiles: next.files, maxUploadBytes: next.bytes })} /></label>}
+        {panel?.id === link.id && (panel.kind === 'qr' ? <LinkQr url={shareUrl(link.token)} name={link.targetName} /> : <LinkStats spaceToken={spaceToken} link={link} />)}
       </li>)}</ul>}
     </div>
     <div className="mt-6 flex justify-end"><Dialog.Close className={secondaryButton}>Kész</Dialog.Close></div>

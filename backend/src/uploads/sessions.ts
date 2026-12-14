@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from 'node:crypto'
+import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { closeSync, createWriteStream, openSync, readSync, rmSync, statSync } from 'node:fs'
 import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
@@ -83,6 +83,13 @@ export type UploadScope = {
   maxActiveSessions?: number
   /** How the finished file is shown to this uploader (guests get less than the owner). */
   respond?: (publicId: string) => unknown
+  /**
+   * The link's own limit (files, bytes). `excludeSessionId` is left out of the
+   * reservations; throws when this upload would not fit.
+   */
+  checkLimit?: (sizeBytes: number, excludeSessionId?: string) => void
+  /** After a file landed (statistics). */
+  onUploaded?: (storedName: string, uploaderName: string | null) => void
 }
 
 export function registerUploadSessionRoutes(app: FastifyInstance, ctx: UploadSessionContext) {
@@ -146,6 +153,7 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
         const open = db.prepare("SELECT COUNT(*) AS count FROM upload_sessions WHERE share_id = ? AND status IN ('created', 'uploading', 'assembling') AND expires_at > ?").get(found.shareId, now) as { count: number }
         if (open.count >= found.maxActiveSessions) throw new ApiError(429, 'TOO_MANY_UPLOADS', 'Too many uploads are in progress through this link. Please wait for them to finish.')
       }
+      found.checkLimit?.(sizeBytes)
       const quota = quotaUsage(db, found.id)
       if (quota.filesCount + quota.reservedCount + 1 > settings.maxFilesPerSpace) throw new ApiError(409, 'QUOTA_FILES', 'This space has reached its file limit.')
       if (quota.filesBytes + quota.reservedBytes + sizeBytes > settings.maxSpaceStorageBytes) throw new ApiError(409, 'QUOTA_STORAGE', 'This space has reached its storage limit.')
@@ -235,6 +243,7 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
 
     const assemblyPath = storage.tempFilePath('assemble')
     try {
+      found.checkLimit?.(session.total_size_bytes, session.id)
       const chunkRows = db.prepare('SELECT chunk_index, size_bytes FROM upload_chunks WHERE upload_session_id = ? ORDER BY chunk_index').all(session.id) as Array<{ chunk_index: number; size_bytes: number }>
       let total = 0
       for (let index = 0; index < session.total_chunks; index += 1) {
@@ -256,6 +265,9 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
       if (!mimeType) throw new ApiError(400, 'INVALID_FILE_TYPE', 'This file type is not supported.')
       if (found.imagesOnly && !isMedia(mimeType)) throw new ApiError(400, 'IMAGES_ONLY', 'Only photos and videos can be uploaded here.')
 
+      // A share-link uploader may take the file back for a short while: only with this receipt.
+      const receipt = session.share_id ? randomBytes(24).toString('base64url') : null
+      const receiptHash = receipt ? createHash('sha256').update(receipt).digest('hex') : null
       const { publicId, name: storedName } = finalizeUploadedFile({
         db, storage, settings, processingQueue,
         spaceId: found.id,
@@ -268,18 +280,20 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
         uploaderName: session.uploader_name,
         // Guests (request and share links) never fall back to the drive root.
         requireFolder: Boolean(found.requestId || found.shareId) && session.folder_id !== null,
+        ...(session.request_id || session.share_id ? { guest: { shareId: session.share_id, receiptHash } } : {}),
       })
       const finishedAt = new Date().toISOString()
       if (session.request_id) db.prepare('UPDATE upload_requests SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(finishedAt, session.request_id)
-      if (session.share_id) db.prepare('UPDATE share_links SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(finishedAt, session.share_id)
+      if (session.share_id) db.prepare('UPDATE share_links SET upload_count = upload_count + 1, upload_bytes = upload_bytes + ?, last_upload_at = ? WHERE id = ?').run(total, finishedAt, session.share_id)
       // One log row per person and burst: "Kati uploaded 12 files through »Képek Barnusról«".
       const viaRequest = session.request_id ? db.prepare('SELECT title FROM upload_requests WHERE id = ?').get(session.request_id) as { title: string } | undefined : undefined
       const viaShare = session.share_id ? db.prepare('SELECT fo.name FROM share_links s JOIN folders fo ON fo.id = s.folder_id WHERE s.id = ?').get(session.share_id) as { name: string } | undefined : undefined
       const who: Actor = viaRequest ? { actor: 'request', name: session.uploader_name } : session.share_id ? { actor: 'share', name: session.uploader_name } : actorOf(request)
       logActivity(db, who, { action: 'upload', spaceId: found.id, target: storedName, detail: viaRequest?.title ?? viaShare?.name ?? null }, request.ip)
+      found.onUploaded?.(storedName, session.uploader_name)
 
       storage.removeSessionDir(session.id)
-      return { file: found.respond ? found.respond(publicId) : fileResponseFor(publicId) }
+      return { file: found.respond ? found.respond(publicId) : fileResponseFor(publicId), ...(receipt ? { receipt } : {}) }
     } catch (error) {
       // Preserve the resumable session for transient failures.
       try { rmSync(assemblyPath, { force: true }) } catch { /* ignore */ }

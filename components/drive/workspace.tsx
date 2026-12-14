@@ -9,7 +9,7 @@ import { useFileSpace } from '@/lib/files/use-file-space'
 import { downloadFile } from '@/lib/files/share'
 import {
   createFolder, emptyTrash, getUsage, listRequests, listShares, moveItems, purgeItems, requestUrl, restoreItems, revokeRequest,
-  revokeShare, searchContent, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type Usage,
+  markFilesSeen, revokeShare, searchContent, shareUrl, trashItems, updateFile, updateFolder, zipUrl, type ShareLink, type SpaceSummary, type Usage,
 } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 import { formatBytes, formatDate } from '@/lib/drive/format'
@@ -552,6 +552,12 @@ export function DriveWorkspace(props: Props) {
   // ---- Derived view state -------------------------------------------------------
   const viewerIndex = viewerId ? shownFiles.findIndex((file) => file.id === viewerId) : -1
   const viewerFile = viewerIndex >= 0 ? shownFiles[viewerIndex] : viewerId ? fileById.get(viewerId) : undefined
+  // A guest upload stops being "new" once the owner has looked at it.
+  const viewedNewId = viewerFile?.isNew ? viewerFile.id : null
+  useEffect(() => {
+    if (!viewedNewId || !isOwner) return
+    markFilesSeen(token, [viewedNewId]).then(() => reload()).catch(() => {})
+  }, [viewedNewId, isOwner, token, reload])
   const sectionTitle = searching ? 'Keresés' : nav.section === 'drive' ? currentFolder?.name ?? rootName : SECTION_TITLES[nav.section]
   // Browser tab title follows the open folder / view.
   const tabTitle = searching ? `„${query.trim()}”` : nav.section === 'drive' ? currentFolder?.name ?? rootName : SECTION_TITLES[nav.section]

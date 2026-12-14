@@ -16,7 +16,7 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 
 
 type App = ReturnType<typeof buildServer>
 
-function setup() {
+function setup(overrides: Record<string, unknown> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'share-up-'))
   const databasePath = join(root, 'test.db')
   const db = openDatabase(databasePath)
@@ -27,9 +27,9 @@ function setup() {
   const app = buildServer({
     databasePath, storageRoot: root, frontendOrigins: [ORIGIN], logLevel: 'silent',
     accessPassword: 'barnus-pass', ownerPassword: 'owner-pass', driveSpaceToken: DRIVE, vaultSpaceToken: VAULT,
-    authRateLimitMax: 100, rateLimitMax: 10_000,
+    authRateLimitMax: 100, rateLimitMax: 10_000, ...overrides,
   })
-  return { app }
+  return { app, databasePath }
 }
 
 function cookiesOf(response: { headers: Record<string, unknown> }) {
@@ -290,4 +290,159 @@ test('the e-mail digest names share uploads without file names', () => {
   const vault = renderDigest([{ id: 2, actor: 'share', name: null, count: 1, requestTitle: 'Titkos', spaceName: 'Barnus', spaceKind: 'vault', startedAt: '2026-01-01T10:00:00Z', at: '2026-01-01T10:00:00Z' }], '')
   assert.ok(!vault.text.includes('Titkos'))
   assert.match(vault.text, /Valaki 1 fájlt töltött fel megosztó linken, a\(z\) Barnus mappába/)
+})
+
+test('per-link upload limits: counted with running uploads, given back when a guest takes a file back', async () => {
+  const { app } = setup()
+  await app.ready()
+  const { owner, album } = await ownerSetup(app)
+  // New links get a default limit.
+  const defaults = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id, allowUpload: true })).json().share
+  assert.equal(defaults.maxUploadFiles, 200)
+  assert.equal(defaults.maxUploadBytes, 2 * 1024 ** 3)
+  assert.equal((await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id, maxUploadFiles: 0 })).statusCode, 400)
+  assert.equal((await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id, maxUploadBytes: 'lots' })).statusCode, 400)
+
+  const share = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id, allowUpload: true, maxUploadFiles: 2, maxUploadBytes: null })).json().share
+  assert.equal(share.maxUploadBytes, null)
+  const g = guest(app, share.token)
+  assert.equal((await g.get()).json().share.remainingFiles, 2)
+  const first = await guestUpload(g, 'a.jpg')
+  const second = await guestUpload(g, 'b.jpg')
+  // Two are running: a third is refused even before they finish.
+  const third = await g.init({ name: 'c.jpg', sizeBytes: JPEG.length })
+  assert.equal(third.statusCode, 409)
+  assert.equal(third.json().error.code, 'SHARE_UPLOAD_LIMIT')
+  const done = await first.complete()
+  assert.equal(done.statusCode, 200)
+  assert.equal((await second.complete()).statusCode, 200)
+  assert.equal((await g.get()).json().share.remainingFiles, 0)
+  assert.equal((await g.init({ name: 'c.jpg', sizeBytes: JPEG.length })).statusCode, 409)
+
+  // Taking one back frees its place; raising the limit works too.
+  const removed = await app.inject({ method: 'DELETE', url: `${g.base}/files/${done.json().file.id}`, headers: { origin: ORIGIN, 'x-upload-receipt': done.json().receipt } })
+  assert.equal(removed.statusCode, 200, removed.body)
+  assert.equal((await g.get()).json().share.remainingFiles, 1)
+  assert.equal((await owner.call('PATCH', `/api/v1/spaces/${DRIVE}/shares/${share.id}`, { maxUploadFiles: 5, maxUploadBytes: 1024 * 1024 })).statusCode, 200)
+  const bytes = await g.init({ name: 'big.jpg', sizeBytes: 1024 * 1024 })
+  assert.equal(bytes.json().error.code, 'SHARE_UPLOAD_LIMIT')
+  await app.close()
+})
+
+test('a guest can take back only their own fresh upload, with its receipt', async () => {
+  const { app, databasePath } = setup()
+  await app.ready()
+  const { owner, album, listFiles } = await ownerSetup(app)
+  const share = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id, allowUpload: true })).json().share
+  const other = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id, allowUpload: true })).json().share
+  const g = guest(app, share.token)
+  const finished = await (await guestUpload(g, 'oops.jpg')).complete()
+  const { file, receipt } = finished.json() as { file: { id: string }; receipt: string }
+  assert.ok(receipt && receipt.length >= 30)
+  const del = (base: string, id: string, value?: string) => app.inject({ method: 'DELETE', url: `${base}/files/${id}`, headers: { origin: ORIGIN, ...(value ? { 'x-upload-receipt': value } : {}) } })
+
+  // Wrong or missing receipt, another link, or the owner's own file: all look like "not found".
+  assert.equal((await del(g.base, file.id)).statusCode, 404)
+  assert.equal((await del(g.base, file.id, 'x'.repeat(32))).statusCode, 404)
+  assert.equal((await del(guest(app, other.token).base, file.id, receipt)).statusCode, 404)
+  const own = await app.inject({ method: 'POST', url: `/api/v1/spaces/${DRIVE}/uploads/init`, headers: owner.headers, payload: { name: 'own.jpg', sizeBytes: JPEG.length, folderId: album.id } })
+  const ownId = own.json().upload.publicId as string
+  await app.inject({ method: 'PUT', url: `/api/v1/spaces/${DRIVE}/uploads/${ownId}/chunks/0`, headers: { ...owner.headers, 'content-type': 'application/octet-stream' }, payload: JPEG })
+  const ownFile = (await app.inject({ method: 'POST', url: `/api/v1/spaces/${DRIVE}/uploads/${ownId}/complete`, headers: owner.headers, payload: {} })).json()
+  assert.equal(ownFile.receipt, undefined)
+  assert.equal((await del(g.base, ownFile.file.id, receipt)).statusCode, 404)
+
+  // Too late: the window has passed.
+  const late = (await (await guestUpload(g, 'late.jpg')).complete()).json() as { file: { id: string }; receipt: string }
+  const db = openDatabase(databasePath)
+  db.prepare('UPDATE files SET uploaded_at = ? WHERE public_id = ?').run(new Date(Date.now() - 11 * 60_000).toISOString(), late.file.id)
+  db.close()
+  assert.equal((await del(g.base, late.file.id, late.receipt)).json().error.code, 'UNDO_EXPIRED')
+
+  // In time, with the receipt: into the owner's trash (restorable), once.
+  assert.equal((await del(g.base, file.id, receipt)).statusCode, 200)
+  assert.equal((await del(g.base, file.id, receipt)).statusCode, 404)
+  assert.ok(!(await listFiles(album.id)).some((entry) => entry.name === 'oops.jpg'))
+  const trash = (await owner.call('GET', `/api/v1/spaces/${DRIVE}/trash`)).json() as { files?: Array<{ name: string }> } | Array<{ name: string }>
+  const trashed = Array.isArray(trash) ? trash : trash.files ?? []
+  assert.ok(trashed.some((entry) => entry.name === 'oops.jpg'))
+  await app.close()
+})
+
+test('guest uploads are marked new for the owner until opened; guests never see the flag', async () => {
+  const { app } = setup()
+  await app.ready()
+  const { owner, album } = await ownerSetup(app)
+  const share = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id, allowUpload: true })).json().share
+  const g = guest(app, share.token)
+  const { file } = (await (await guestUpload(g, 'uj.jpg')).complete()).json() as { file: { id: string; isNew?: boolean } }
+  assert.equal(file.isNew, undefined)
+  assert.equal((await g.get()).json().files[0].isNew, undefined)
+  const listed = (await owner.call('GET', `/api/v1/spaces/${DRIVE}/files`)).json() as Array<{ id: string; isNew: boolean }>
+  assert.equal(listed.find((entry) => entry.id === file.id)?.isNew, true)
+  assert.equal((await owner.call('POST', `/api/v1/spaces/${DRIVE}/files/seen`, { ids: [file.id] })).json().seen, 1)
+  assert.equal(((await owner.call('GET', `/api/v1/spaces/${DRIVE}/files`)).json() as Array<{ id: string; isNew: boolean }>).find((entry) => entry.id === file.id)?.isNew, false)
+  assert.equal((await owner.call('POST', `/api/v1/spaces/${DRIVE}/files/seen`, { ids: 'x' })).statusCode, 400)
+  await app.close()
+})
+
+test('link statistics: visits fold per device, downloads and uploads are counted', async () => {
+  const { app } = setup()
+  await app.ready()
+  const { owner, album } = await ownerSetup(app)
+  const share = (await owner.call('POST', `/api/v1/spaces/${DRIVE}/shares`, { folderId: album.id, allowUpload: true })).json().share
+  const g = guest(app, share.token)
+  await g.get(); await g.get(); await g.get()
+  const phone = await app.inject({ method: 'GET', url: g.base, headers: { origin: ORIGIN, 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' } })
+  assert.equal(phone.statusCode, 200)
+  const { file } = (await (await guestUpload(g, 'kep.jpg', { uploaderName: 'Kati' })).complete()).json() as { file: { id: string } }
+  assert.equal((await g.get(`/files/${file.id}/content?download=1`)).statusCode, 200)
+  assert.equal((await g.get('/download')).statusCode, 200)
+
+  const stats = await owner.call('GET', `/api/v1/spaces/${DRIVE}/shares/${share.id}/events`)
+  assert.equal(stats.statusCode, 200, stats.body)
+  const body = stats.json() as { totals: { opens: number; visitors: number; downloads: number; uploads: number }; events: Array<{ kind: string; count: number; detail: string | null; device: string | null }> }
+  assert.equal(body.totals.opens, 2)
+  assert.equal(body.totals.visitors, 2)
+  assert.equal(body.totals.downloads, 2)
+  assert.equal(body.totals.uploads, 1)
+  assert.equal(body.events.find((event) => event.kind === 'upload')?.detail, 'Kati')
+  assert.equal(body.events.find((event) => event.kind === 'download')?.count, 2)
+  assert.ok(body.events.some((event) => event.kind === 'open' && /iOS|iPhone/.test(event.device ?? '')))
+  // Not for guests, not for members.
+  assert.equal((await g.get(`/../../spaces/${DRIVE}/shares/${share.id}/events`)).statusCode >= 400, true)
+  const member = await loginAs(app, 'barnus-pass')
+  assert.equal((await member.call('GET', `/api/v1/spaces/${DRIVE}/shares/${share.id}/events`)).statusCode >= 400, true)
+  await app.close()
+})
+
+test('upload e-mails: status and a test message, owner only', async () => {
+  const off = setup()
+  await off.app.ready()
+  const ownerOff = await loginAs(off.app, 'owner-pass')
+  const status = (await ownerOff.call('GET', '/api/v1/notifications')).json()
+  assert.equal(status.configured, false)
+  assert.deepEqual(status.missing, ['RESEND_API_KEY', 'NOTIFY_EMAIL_TO'])
+  assert.equal((await ownerOff.call('POST', '/api/v1/notifications/test', {})).json().error.code, 'NOTIFY_NOT_CONFIGURED')
+  await off.app.close()
+
+  const sent: Array<{ to: string[]; subject: string }> = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => { sent.push(JSON.parse(init?.body ?? '{}')); return new Response(JSON.stringify({ id: 'mail-1' }), { status: 200 }) }) as typeof fetch
+  try {
+    const on = setup({ resendApiKey: 're_test', notifyEmailTo: 'tulaj@example.com', twoFactorEnabled: false })
+    await on.app.ready()
+    const owner = await loginAs(on.app, 'owner-pass')
+    const ready = (await owner.call('GET', '/api/v1/notifications')).json()
+    assert.equal(ready.configured, true)
+    assert.equal(ready.recipient, 't•••@example.com')
+    const test = await owner.call('POST', '/api/v1/notifications/test', {})
+    assert.equal(test.statusCode, 200, test.body)
+    assert.equal(sent.length, 1)
+    assert.deepEqual(sent[0].to, ['tulaj@example.com'])
+    assert.match(sent[0].subject, /Próba/)
+    const member = await loginAs(on.app, 'barnus-pass')
+    assert.equal((await member.call('GET', '/api/v1/notifications')).statusCode, 403)
+    await on.app.close()
+  } finally { globalThis.fetch = original }
 })

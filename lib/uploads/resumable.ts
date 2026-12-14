@@ -6,7 +6,8 @@ import type { PersistedUpload } from './idb'
 export type ResumableCallbacks = {
   onStatus: (status: UploadStatus) => void
   onProgress: (confirmedBytes: number) => void
-  onFile: () => void
+  /** The stored file; `receipt` lets a share-link guest take it back for a while. */
+  onFile: (result?: { file: { id: string; name: string }; receipt?: string }) => void
   onError: (message: string, retryable: boolean) => void
   onPersist: (record: PersistedUpload) => void
   onDeletePersist: () => void
@@ -71,9 +72,9 @@ export class ResumableUpload {
       }
       if (this.cancelled) return
       this.callbacks.onStatus('finalizing')
-      await completeUpload(this.token, this.uploadId!)
+      const result = await completeUpload(this.token, this.uploadId!)
       this.callbacks.onDeletePersist()
-      this.callbacks.onFile()
+      this.callbacks.onFile(result)
     } catch (error) {
       if (this.cancelled) return
       const message = error instanceof Error ? error.message : 'Upload failed'

@@ -56,10 +56,10 @@ export function apiJson<T>(path: string, options: { method?: 'POST' | 'PUT' | 'P
   })
 }
 
-export function apiDelete<T>(path: string, body?: unknown): Promise<T> {
+export function apiDelete<T>(path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   return request<T>(path, {
     method: 'DELETE',
-    headers: csrfHeaders(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    headers: csrfHeaders({ ...headers, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }),
     body: body === undefined ? undefined : JSON.stringify(body),
   })
 }
@@ -156,8 +156,8 @@ export function getUploadSession(token: string, uploadId: string): Promise<{ upl
   return apiGet<{ upload: ApiUploadSession }>(`${uploadsBase(token)}/${encodeURIComponent(uploadId)}`)
 }
 
-export function completeUpload(token: string, uploadId: string): Promise<{ file: ApiFile }> {
-  return apiJson<{ file: ApiFile }>(`${uploadsBase(token)}/${encodeURIComponent(uploadId)}/complete`, { body: {} })
+export function completeUpload(token: string, uploadId: string): Promise<{ file: ApiFile; receipt?: string }> {
+  return apiJson<{ file: ApiFile; receipt?: string }>(`${uploadsBase(token)}/${encodeURIComponent(uploadId)}/complete`, { body: {} })
 }
 
 export function cancelUpload(token: string, uploadId: string): Promise<{ cancelled: boolean }> {
