@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { useParams } from 'next/navigation'
-import { Download, Pause, Play, Upload } from 'lucide-react'
+import { Check, ChevronLeft, ChevronUp, Download, FolderOpen, Loader2, Plus, Upload, X } from 'lucide-react'
 import { ApiError, SHARE_TOKEN_PREFIX } from '@/lib/api/client'
 import { getPublicShare, publicContentUrl, publicPreviewUrl, publicThumbnailUrl, publicZipUrl, unlockPublicShare, type PublicShare, type PublicShareFile } from '@/lib/drive/api'
 import { compareNames, formatBytes, formatDate, formatExpiry } from '@/lib/drive/format'
@@ -14,8 +14,38 @@ import { Logo } from '@/components/drive/chrome'
 import { PasswordScreen } from '@/components/drive/drive-root'
 import { FileCard, FolderCard } from '@/components/drive/items'
 import { droppedFiles, GuestUploadList, useGuestUploads } from '@/components/drive/guest-uploads'
+import { Modal } from '@/components/drive/dialogs'
+import { FileGlyph } from '@/components/drive/file-icon'
 
 const NAME_KEY = 'vz-guest-name'
+const GRID = 'grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] sm:gap-3'
+
+/** Floating progress pill: one line while it works, the list on demand. */
+function UploadTray({ uploads, notice, onDismiss }: { uploads: ReturnType<typeof useGuestUploads>; notice: string; onDismiss: () => void }) {
+  const [open, setOpen] = useState(false)
+  const { items, done, pending, failed } = uploads
+  const live = items.filter((item) => !item.final)
+  const total = live.reduce((sum, item) => sum + item.file.size, 0)
+  const sent = live.reduce((sum, item) => sum + (item.status === 'done' ? item.file.size : item.file.size * item.progress / 100), 0)
+  const percent = total ? Math.round((sent / total) * 100) : 0
+  const working = pending > 0
+  const title = working ? `Feltöltés · ${done + 1}/${done + pending}` : items.length === 0 ? notice : failed > 0 ? `${done} feltöltve · ${failed} sikertelen` : `${done} fájl feltöltve`
+  return <div className="vz-upload-tray fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(.75rem+var(--sab))]">
+    <div className="w-full max-w-md overflow-hidden rounded-[18px] border border-[#ffffff14] bg-[#161a20e6] shadow-[0_20px_60px_-15px_#000] backdrop-blur-xl">
+      {open && items.length > 0 && <div className="max-h-[50dvh] overflow-y-auto border-b border-[#ffffff0d] p-2"><GuestUploadList items={items} onRetry={uploads.retry} onRemove={uploads.remove} /></div>}
+      <div className="flex items-center gap-3 px-4 py-3">
+        <span className={`flex size-8 shrink-0 items-center justify-center rounded-full ${working ? 'bg-[#ff5c351f] text-[#ff5c35]' : failed > 0 || items.length === 0 ? 'bg-[#f2b36b1f] text-[#f2b36b]' : 'bg-[#4fbf8b1f] text-[#4fbf8b]'}`}>{working ? <Loader2 className="size-4 animate-spin" /> : failed > 0 || items.length === 0 ? <Upload className="size-4" /> : <Check className="size-4" strokeWidth={2.5} />}</span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm" aria-live="polite">{title}</p>
+          {working && <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-[#ffffff14]"><div className="h-full rounded-full bg-[#ff5c35] transition-[width] duration-300" style={{ width: `${percent}%` }} /></div>}
+          {items.length > 0 && notice && <p className="mt-1 truncate text-xs text-[#f2b36b]">{notice}</p>}
+        </div>
+        {items.length > 0 && <button onClick={() => setOpen((value) => !value)} aria-label={open ? 'Lista elrejtése' : 'Részletek'} aria-expanded={open} className="flex size-8 items-center justify-center rounded-full text-[#9aa4aa] hover:bg-[#ffffff0d]"><ChevronUp className={`size-4 transition-transform ${open ? 'rotate-180' : ''}`} /></button>}
+        {!working && <button onClick={() => { setOpen(false); onDismiss() }} aria-label="Bezárás" className="flex size-8 items-center justify-center rounded-full text-[#9aa4aa] hover:bg-[#ffffff0d]"><X className="size-4" /></button>}
+      </div>
+    </div>
+  </div>
+}
 
 const VIEWER_THEME = { '--primary': '#0c0e11', '--primary-foreground': '#f1f1ec' } as CSSProperties
 const VIEWER_LABELS = { back: 'Vissza', copyLink: 'Link', download: 'Letöltés', downloadFile: 'Fájl letöltése', close: 'Bezárás', previous: 'Előző', next: 'Következő', unavailable: 'Nincs előnézet' }
@@ -120,7 +150,7 @@ export default function SharePage() {
     setDragging(false)
     if (!allowUpload) return
     const { files: dropped, skippedFolders } = droppedFiles(event.dataTransfer)
-    setNotice(skippedFolders > 0 ? 'Mappát nem lehet feltölteni, csak fájlokat: nyisd meg a mappát, és a benne lévő fájlokat húzd ide.' : '')
+    setNotice(skippedFolders > 0 ? 'Mappát nem lehet feltölteni, csak fájlokat.' : '')
     addUploads(dropped)
   }
   const dragEvents = allowUpload ? {
@@ -130,6 +160,7 @@ export default function SharePage() {
   } : {}
 
   const pageTitle = data ? (trail.length > 0 ? trail[trail.length - 1].name : data.share.name) : null
+  const [sheet, setSheet] = useState(false)
   useEffect(() => { if (pageTitle) document.title = `${pageTitle} – vizitor tárhely` }, [pageTitle])
 
   if (state === 'loading') return <main className="min-h-dvh bg-[#0c0e11]" />
@@ -140,75 +171,59 @@ export default function SharePage() {
   const viewerIndex = viewerId ? shownFiles.findIndex((file) => file.id === viewerId) : -1
   const viewerFile = viewerIndex >= 0 ? shownFiles[viewerIndex] : null
 
+  const parent = trail.length > 1 ? trail[trail.length - 2] : null
+  const counts = [shownFolders.length > 0 ? `${shownFolders.length} mappa` : null, shownFiles.length > 0 || shownFolders.length === 0 ? `${shownFiles.length} fájl` : null].filter(Boolean).join(' · ')
+  const meta = [single ? formatBytes(single.sizeBytes) : counts, data.share.expiresAt ? formatExpiry(data.share.expiresAt).toLowerCase() : null].filter(Boolean).join(' · ')
+  const pill = 'inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-[0.9375rem] font-medium transition active:scale-[0.98]'
+
   return <main className="min-h-dvh bg-[#0c0e11] text-[#f1f1ec]" {...dragEvents}>
-    <header className="mx-auto flex h-20 max-w-6xl items-center justify-between px-5 sm:px-8"><Logo /></header>
-    <div className="mx-auto max-w-6xl px-5 pb-24 pt-6 sm:px-8 sm:pt-10">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <header className="mx-auto flex h-16 max-w-6xl items-center px-5 sm:h-20 sm:px-8"><Logo /></header>
+    <div className="mx-auto max-w-6xl px-5 pb-36 pt-3 sm:px-8 sm:pt-8">
+      {trail.length > 0 && <button onClick={() => setFolderId(parent ? parent.id : null)} className="-ml-1.5 mb-3 inline-flex max-w-full items-center gap-0.5 rounded-full py-1 pl-0.5 pr-2.5 text-[0.9375rem] text-[#ff5c35] active:opacity-60"><ChevronLeft className="size-5 shrink-0" /><span className="truncate">{parent ? parent.name : data.share.name}</span></button>}
+      <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          {data.share.expiresAt && <p className="vz-eyebrow mb-3">{formatExpiry(data.share.expiresAt)}</p>}
-          <h1 className="vz-title truncate text-[clamp(2rem,5vw,3.25rem)]">{trail.length > 0 ? trail[trail.length - 1].name : data.share.name}</h1>
+          <h1 className="vz-title break-words text-[clamp(2.125rem,6vw,3.25rem)] leading-[1.05]">{pageTitle}</h1>
+          <p className="mt-2 text-[0.875rem] text-[#7d878e]">{meta}</p>
         </div>
-        {(allowDownload || allowUpload) && <div className="flex flex-wrap gap-2 max-sm:w-full [&>*]:max-sm:flex-1">
-          {allowUpload && <button onClick={() => picker.current?.click()} className={`vz-btn ${allowDownload ? 'vz-btn-ghost' : 'vz-btn-orange'}`}><Upload className="size-4" /> Feltöltés</button>}
-          {allowDownload && <button onClick={() => single ? downloadFile(single) : zip(publicZipUrl(token))} className="vz-btn vz-btn-orange"><Download className="size-4" /> {single ? `Letöltés · ${formatBytes(single.sizeBytes)}` : 'Letöltés ZIP-ben'}</button>}
+        {(allowDownload || allowUpload) && <div className={`grid shrink-0 gap-2.5 sm:flex ${allowDownload && allowUpload ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          {allowUpload && <button onClick={() => setSheet(true)} className={`${pill} bg-[#ff5c35] text-[#1c1612] hover:bg-[#ff744f]`}><Plus className="size-[18px]" strokeWidth={2.25} /> Feltöltés</button>}
+          {allowDownload && <button onClick={() => single ? downloadFile(single) : zip(publicZipUrl(token))} className={`${pill} ${allowUpload ? 'bg-[#ffffff0f] text-[#f1f1ec] hover:bg-[#ffffff17]' : 'bg-[#ff5c35] text-[#1c1612] hover:bg-[#ff744f]'}`}><Download className="size-[18px]" /> Letöltés</button>}
         </div>}
       </div>
 
-      {allowUpload && <section aria-label="Feltöltés" className="mt-8 rounded-[12px] border border-[#ffffff12] bg-[#111419] p-4 sm:p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-          <div className="flex min-w-0 flex-1 items-start gap-3.5">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#ff5c351f] text-[#ff5c35]"><Upload className="size-[18px]" /></span>
-            <div className="min-w-0">
-              <p className="text-[0.9375rem] leading-6">Feltöltés ide: <span className="font-medium text-white">{currentName}</span></p>
-              <p className="text-[0.8125rem] leading-5 text-[#7d878e]"><span className="hidden sm:inline">Húzd a fájlokat bárhová az oldalon, vagy </span><button onClick={() => picker.current?.click()} className="text-[#ff5c35] underline-offset-2 hover:underline sm:lowercase">Válaszd ki őket</button>{Number.isFinite(maxFileBytes) && ` · legfeljebb ${formatBytes(maxFileBytes)} fájlonként`}</p>
-            </div>
-          </div>
-          <label className="block text-xs font-medium text-[#9aa4aa] sm:w-64">A neved <span className="text-[#6b747b]">(nem kötelező)</span>
-            <input value={uploaderName} onChange={(event) => setUploaderName(event.target.value)} maxLength={80} autoComplete="name" placeholder="Hogy tudják, kitől jött" className="mt-1.5 h-10 w-full rounded-[6px] border border-[#ffffff1a] bg-[#0c0e11] px-3 text-sm text-[#f1f1ec] outline-none transition placeholder:text-[#5c656c] focus:border-[#ff5c3580]" />
-          </label>
+      {single ? <button onClick={() => setViewerId(single.id)} className="mt-8 block w-full overflow-hidden rounded-[16px] border border-[#ffffff0f] bg-[#111419] text-left">
+        <div className="flex aspect-[4/3] max-h-[70vh] items-center justify-center sm:aspect-[16/9]">
+          {single.kind === 'image' && single.src ? <img src={single.src} alt={single.name} decoding="async" className="size-full object-contain object-center" /> : single.thumbnailUrl ? <img src={single.thumbnailUrl} alt="" decoding="async" className="size-full object-contain object-center" /> : <FileGlyph name={single.name} size="lg" />}
         </div>
-        <input ref={picker} type="file" multiple hidden onChange={(event) => { if (event.target.files) addUploads(Array.from(event.target.files)); event.target.value = '' }} />
-        {notice && <p role="status" className="mt-3 text-xs text-[#f2b36b]">{notice}</p>}
-        {uploads.items.length > 0 && <div className="mt-4 border-t border-[#ffffff0d] pt-4">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <p className="text-sm text-[#c9ced1]" aria-live="polite">{uploads.pending === 0 && uploads.done > 0 ? <span className="text-[#4fbf8b]">{uploads.failed === 0 ? 'Minden fájl feltöltve.' : `${uploads.done} fájl feltöltve.`}</span> : `${uploads.done} / ${uploads.done + uploads.pending} feltöltve`}</p>
-            <div className="flex items-center gap-4">
-              {uploads.active && (uploads.active.status === 'paused'
-                ? <button onClick={() => uploads.resume(uploads.active!.id)} className="inline-flex items-center gap-1.5 text-sm text-[#ff5c35]"><Play className="size-3.5" /> Folytatás</button>
-                : <button onClick={() => uploads.pause(uploads.active!.id)} className="inline-flex items-center gap-1.5 text-sm text-[#9aa4aa] hover:text-[#f1f1ec]"><Pause className="size-3.5" /> Szünet</button>)}
-              {uploads.done > 0 && <button onClick={uploads.clearFinished} className="text-sm text-[#9aa4aa] hover:text-[#f1f1ec]">Kész elemek elrejtése</button>}
-            </div>
-          </div>
-          <GuestUploadList items={uploads.items} onRetry={uploads.retry} onRemove={uploads.remove} showTarget />
+        <p className="truncate border-t border-[#ffffff0a] px-4 py-3 text-sm text-[#c9ced1]">{single.name}</p>
+      </button> : <div className="vz-public mt-8 space-y-2.5 sm:mt-10" onClick={(event) => {
+        if (event.detail > 1) return // a double click must not open the next level / viewer twice
+        const key = (event.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key
+        if (!key) return
+        if (key.startsWith('d:')) setFolderId(key.slice(2)); else setViewerId(key.slice(2))
+      }}>
+        {shownFolders.length === 0 && shownFiles.length === 0 && <div className="flex flex-col items-center py-20 text-center">
+          <span className="flex size-16 items-center justify-center rounded-full bg-[#ffffff08] text-[#5c656c]"><FolderOpen className="size-7" strokeWidth={1.5} /></span>
+          <p className="mt-4 text-[1.0625rem] text-[#d9dee1]">Még üres</p>
+          {allowUpload && <p className="mt-1 text-sm text-[#7d878e]">Tölts fel bele elsőként.</p>}
         </div>}
-        <p className="mt-4 text-xs leading-5 text-[#6b747b]">Amit feltöltesz, a mappa tulajdonosa és mindenki látja, akinél ez a link megvan. Feltöltés után nem tudod törölni vagy átnevezni; azonos nevű fájl nem íródik felül.</p>
-      </section>}
-
-      {single ? <button onClick={() => setViewerId(single.id)} className="vz-panel mt-8 block w-full overflow-hidden text-left">
-        <div className="vz-bar flex items-center gap-4 px-3.5 py-2.5"><span className="vz-path min-w-0 flex-1 truncate px-3 py-1">{single.name}</span></div>
-        <div className="flex aspect-[16/9] max-h-[70vh] items-center justify-center bg-[#0c0e11]">
-          {single.kind === 'image' && single.src ? <img src={single.src} alt={single.name} decoding="async" className="size-full object-contain object-center" /> : single.thumbnailUrl ? <img src={single.thumbnailUrl} alt="" decoding="async" className="size-full object-contain object-center" /> : <span className="font-mono text-sm text-[#92969b]">{formatBytes(single.sizeBytes)} · {formatDate(single.updatedAt ?? single.uploadedAt)}</span>}
-        </div>
-      </button> : <section className="vz-panel mt-8">
-        <div className="vz-bar flex items-center gap-4 rounded-t-[12px] px-3.5 py-2.5">
-                    <nav aria-label="Elérési út" className="vz-path flex min-w-0 flex-1 items-center overflow-x-auto px-2 py-1 [scrollbar-width:none]">
-            <button onClick={() => setFolderId(null)} className="shrink-0 rounded-[4px] px-1.5 py-0.5 hover:text-[#ff5c35]">{data.share.name}</button>
-            {trail.map((folder) => <span key={folder.id} className="flex shrink-0 items-center"><span className="mx-1 text-[#5c656c]">›</span><button onClick={() => setFolderId(folder.id)} className="rounded-[4px] px-1.5 py-0.5 hover:text-[#ff5c35]">{folder.name}</button></span>)}
-          </nav>
-        </div>
-        <div className="min-h-[40vh] space-y-6 p-3.5" onClick={(event) => {
-          if (event.detail > 1) return // a double click must not open the next level / viewer twice
-          const key = (event.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key
-          if (!key) return
-          if (key.startsWith('d:')) setFolderId(key.slice(2)); else setViewerId(key.slice(2))
-        }}>
-          {shownFolders.length === 0 && shownFiles.length === 0 && <p className="py-20 text-center text-sm text-[#92969b]">{allowUpload ? 'Üres mappa. Húzz ide fájlokat, vagy használd a Feltöltés gombot.' : 'Üres mappa'}</p>}
-          {shownFolders.length > 0 && <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">{shownFolders.map((folder) => <FolderCard key={folder.id} folder={folder} selected={false} draggable={false} />)}</div>}
-          {shownFiles.length > 0 && <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={false} draggable={false} />)}</div>}
-        </div>
-        <div className="rounded-b-[12px] border-t border-[#ffffff0d] bg-[#161a20] px-4 py-2 text-xs text-[#7d878e]">{shownFolders.length > 0 && `${shownFolders.length} mappa · `}{shownFiles.length} fájl</div>
-      </section>}
+        {shownFolders.length > 0 && <div className={GRID}>{shownFolders.map((folder) => <FolderCard key={folder.id} folder={folder} selected={false} draggable={false} />)}</div>}
+        {shownFiles.length > 0 && <div className={GRID}>{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={false} draggable={false} />)}</div>}
+      </div>}
     </div>
+
+    {allowUpload && <>
+      <input ref={picker} type="file" multiple hidden onChange={(event) => { if (event.target.files) addUploads(Array.from(event.target.files)); event.target.value = '' }} />
+      <Modal open={sheet} onOpenChange={setSheet} wide title="Feltöltés" description={<>ide: <span className="text-[#f1f1ec]">{currentName}</span></>}>
+        <form className="mt-5" onSubmit={(event) => { event.preventDefault(); setSheet(false); picker.current?.click() }}>
+          <input value={uploaderName} onChange={(event) => setUploaderName(event.target.value)} maxLength={80} autoComplete="name" aria-label="A neved" placeholder="A neved (nem kötelező)" className="h-12 w-full rounded-[10px] border border-[#ffffff14] bg-[#0c0e11] px-4 text-base text-[#f1f1ec] outline-none transition placeholder:text-[#5c656c] focus:border-[#ff5c3580]" />
+          <button type="submit" className={`${pill} mt-3 w-full bg-[#ff5c35] text-[#1c1612] hover:bg-[#ff744f]`}>Fájlok kiválasztása</button>
+          <p className="mt-3 text-center text-xs text-[#6b747b]">A link minden birtokosa látni fogja{Number.isFinite(maxFileBytes) ? ` · max. ${formatBytes(maxFileBytes)} / fájl` : ''}</p>
+        </form>
+      </Modal>
+    </>}
+
+    {(uploads.items.length > 0 || notice) && <UploadTray uploads={uploads} notice={notice} onDismiss={() => { setNotice(''); uploads.clearFinished(); for (const item of uploads.items) if (item.status === 'failed') uploads.remove(item.id) }} />}
 
     {dragging && <div aria-hidden className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#0c0e11cc] p-6 backdrop-blur-sm">
       <div className="flex w-full max-w-lg flex-col items-center gap-3 rounded-[18px] border-2 border-dashed border-[#ff5c35] bg-[#ff5c350d] px-6 py-14 text-center">

@@ -468,3 +468,5 @@ html.vz .vz-action-sheet { max-height: calc(100dvh - var(--sat) - .75rem); }
 .vz-switch:checked::after { transform: translateX(.875rem); }
 .vz-switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .vz-switch, .vz-switch::after { transition: none; } }
+/* Public share pages: items have no actions menu. */
+.vz-public [data-action="menu"] { display: none; }
