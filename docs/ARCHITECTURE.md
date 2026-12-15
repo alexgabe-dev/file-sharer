@@ -41,7 +41,7 @@ Share links and notifications (owner session required):
 - `GET /api/v1/notifications` — e-mail digest status (configured, missing variables, masked recipient, last sent, waiting uploads)
 - `POST /api/v1/notifications/test` — send a test mail (rate-limited)
 
-Desktop uploader (`vizitor feltöltő`, separate repository; OAuth bearer token with the `files:upload` scope only, never the session cookie, so no CSRF):
+Desktop uploader (vizitor drop, repository `vizitor-drop`; OAuth bearer token with the `files:upload` scope only, never the session cookie, so no CSRF):
 - `GET /api/v1/desktop/info` — drive name, upload limits, web app URL
 - `POST|PUT|GET|DELETE /api/v1/desktop/uploads/...` — the resumable protocol above, always into the drive root; finished files are marked „Új”, `complete` returns only `{ id, name }`
 - the token reaches nothing else (not `/mcp`, not `/api/v1/spaces/...`), and AI tokens or cookies do not reach these routes

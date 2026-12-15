@@ -69,7 +69,7 @@ export function deviceLabel(userAgent: string | null | undefined): { browser: st
   // AI connections (see mcp/oauth.ts): "vizitor-mcp/1 (ChatGPT)".
   const connector = /^vizitor-mcp\/1 \((.*)\)$/.exec(ua)
   if (connector) return { browser: connector[1] || 'MI-csatlakozó', os: 'MI-csatlakozó', mobile: false }
-  // The desktop uploader: "vizitor-desktop/1 (vizitor feltöltő)".
+  // The desktop uploader: "vizitor-desktop/1 (vizitor drop)".
   const desktop = /^vizitor-desktop\/1 \((.*)\)$/.exec(ua)
   if (desktop) return { browser: desktop[1] || 'Asztali feltöltő', os: 'Asztali feltöltő', mobile: false }
   const browser = /Edg\//.test(ua) ? 'Edge'

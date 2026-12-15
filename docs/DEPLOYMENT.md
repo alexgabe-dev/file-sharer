@@ -159,7 +159,7 @@ nem lehet feltölteni. Megosztott fájlra (nem mappára) a feltöltés nem kapcs
 
 ### Asztali feltöltő
 
-A `vizitor-feltolto` repóban lévő asztali app (macOS, Windows) a MI-csatlakozó OAuth-szerverét
+A `vizitor-drop` repóban lévő asztali app (vizitor drop, macOS, Windows) a MI-csatlakozó OAuth-szerverét
 használja, ezért `MCP_ENABLED=true` és `MCP_PUBLIC_URL` kell hozzá. Csak `files:upload`
 jogot kér: a jóváhagyó oldalon („Asztali feltöltő engedélyezése”) nincs jogosultság-választás
 és védett mappa, a token csak a `/api/v1/desktop/` végpontokat éri el. A fájlok a Saját meghajtó

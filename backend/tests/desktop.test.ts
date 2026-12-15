@@ -23,7 +23,7 @@ function setup() {
 const form = (fields: Record<string, string>) => ({ payload: new URLSearchParams(fields).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded' } })
 
 async function connect(app: App, scope: string) {
-  const registered = await app.inject({ method: 'POST', url: '/oauth/register', payload: { client_name: 'vizitor feltöltő', redirect_uris: [REDIRECT] } })
+  const registered = await app.inject({ method: 'POST', url: '/oauth/register', payload: { client_name: 'vizitor drop', redirect_uris: [REDIRECT] } })
   assert.equal(registered.statusCode, 201, registered.body)
   const clientId = registered.json().client_id as string
   const verifier = randomBytes(32).toString('base64url')
