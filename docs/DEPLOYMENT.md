@@ -157,6 +157,15 @@ A vendég a megosztás jelszavával (ha van) jut be, saját munkamenet nélkül;
 Egyszerre legfeljebb 24 befejezetlen vendégfeltöltés lehet linkenként; törölt (kukába tett) célmappába
 nem lehet feltölteni. Megosztott fájlra (nem mappára) a feltöltés nem kapcsolható be.
 
+### Asztali feltöltő
+
+A `vizitor-feltolto` repóban lévő asztali app (macOS, Windows) a MI-csatlakozó OAuth-szerverét
+használja, ezért `MCP_ENABLED=true` és `MCP_PUBLIC_URL` kell hozzá. Csak `files:upload`
+jogot kér: a jóváhagyó oldalon („Asztali feltöltő engedélyezése”) nincs jogosultság-választás
+és védett mappa, a token csak a `/api/v1/desktop/` végpontokat éri el. A fájlok a Saját meghajtó
+gyökerébe kerülnek „Új” jelöléssel. Az eszközlistában „Asztali feltöltő” néven látszik, onnan
+megszüntethető. Migráció nem kell hozzá.
+
 ## File slugs
 
 Every file receives a permanent, URL-safe slug (e.g. `balaton-2024-7k3m9x`) that powers the canonical frontend URL `https://barnus.vizitor.hu/f/<slug>`. Slugs are generated server-side, are unique, never expose internal IDs, and are immutable. `backend:migrate` also backfills slugs for pre-existing files (idempotent).
