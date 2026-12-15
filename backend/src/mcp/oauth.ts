@@ -361,7 +361,7 @@ input[type=password]{width:100%;margin-top:6px;padding:10px 12px;border-radius:8
 input[type=password]:focus{outline:none;border-color:#ff5c35}.vault input[type=password]{display:none}.vault input[type=checkbox]:checked~input[type=password]{display:block}
 .vault{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0}.vault>label{flex:1;cursor:pointer}
 .error{background:#ff5c351a;border:1px solid #ff5c3566;color:#ffb39e;border-radius:8px;padding:10px 12px;margin-top:16px;font-size:.875rem}
-.actions{display:flex;gap:10px;margin-top:22px}button{flex:1;padding:11px 14px;border-radius:999px;border:1px solid #ffffff26;background:transparent;color:#f1f1ec;font:inherit;cursor:pointer}
+.actions{display:flex;flex-direction:row-reverse;gap:10px;margin-top:22px}button{flex:1;padding:11px 14px;border-radius:999px;border:1px solid #ffffff26;background:transparent;color:#f1f1ec;font:inherit;cursor:pointer}
 button.primary{background:#ff5c35;border-color:#ff5c35;color:#1c1612;font-weight:600}.who{margin-top:16px;padding:12px 14px;background:#0c0e11;border-radius:10px;font-size:.875rem}
 .who b{color:#f1f1ec}.who span{color:#9aa4aa}`
 
@@ -390,7 +390,7 @@ ${upload ? `<fieldset><legend>Jogosultság</legend><p class="muted" style="margi
 </fieldset>
 ${vaults.length ? `<fieldset><legend>Védett mappák (alapból nem látja őket)</legend>${vaultRows}</fieldset>` : ''}`}
 <fieldset><legend>Tulajdonosi jelszó</legend><input type="password" name="password" autocomplete="current-password" required autofocus></fieldset>
-<div class="actions"><button type="submit" name="decision" value="deny" formnovalidate>Mégse</button><button type="submit" name="decision" value="allow" class="primary">Engedélyezés</button></div>
+<div class="actions"><button type="submit" name="decision" value="allow" class="primary">Engedélyezés</button><button type="submit" name="decision" value="deny" formnovalidate>Mégse</button></div>
 <p class="muted" style="margin-top:16px">A kapcsolat a Napló oldalon, a bejelentkezett eszközök között látszik, és ott bármikor megszüntethető.</p>
 </form></main></body></html>`
 }

@@ -62,6 +62,8 @@ test('desktop uploader: upload-only grant lands files in the drive root, marked 
   const conn = await connect(app, 'files:upload')
   assert.match(conn.page, /Asztali feltöltő engedélyezése/)
   assert.doesNotMatch(conn.page, /name="access"/)
+  // Enter in the password field submits the first submit button: it must be the approval.
+  assert.ok(conn.page.indexOf('value="allow"') < conn.page.indexOf('value="deny"'))
   assert.equal(conn.scope, 'files:upload')
 
   const info = await app.inject({ method: 'GET', url: '/api/v1/desktop/info', headers: { authorization: `Bearer ${conn.access_token}` } })
