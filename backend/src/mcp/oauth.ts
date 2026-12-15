@@ -20,7 +20,8 @@ import type { Challenge, TwoFactor } from '../auth/two-factor'
  * signed-in devices and revoking it there disconnects the AI.
  */
 
-export type McpScope = 'read' | 'write'
+/** 'upload': the desktop uploader. It may only add files to the drive root, never read or change anything. */
+export type McpScope = 'read' | 'write' | 'upload'
 export type McpAuth = { sessionId: string; grantId: string; scope: McpScope; clientName: string }
 
 type Settings = typeof config
@@ -30,9 +31,12 @@ const ACCESS_TTL_S = 3600
 const REFRESH_TTL_DAYS = 90
 const CODE_TTL_MS = 5 * 60_000
 // offline_access: ChatGPT asks for refresh tokens only when the server advertises it.
-const SCOPES = ['files:read', 'files:write', 'offline_access']
+const SCOPES = ['files:read', 'files:write', 'files:upload', 'offline_access']
 /** The User-Agent stored on a connection's session; deviceLabel() shows it as "<client> · MI-csatlakozó". */
 export const MCP_AGENT_PREFIX = 'vizitor-mcp/1 '
+/** The same for the desktop uploader: "<client> · Asztali feltöltő". */
+export const DESKTOP_AGENT_PREFIX = 'vizitor-desktop/1 '
+const scopeString = (scope: McpScope) => (scope === 'upload' ? 'files:upload' : scope === 'read' ? 'files:read' : 'files:read files:write')
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest()
 const newToken = () => randomBytes(32).toString('base64url')
@@ -119,15 +123,17 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
   const readParams = (raw: Record<string, unknown>): { ok: AuthParams } | { page: string } | { redirect: string } => {
     const get = (key: string) => (typeof raw[key] === 'string' ? raw[key] as string : '')
     const client = db.prepare('SELECT id, name, redirect_uris FROM oauth_clients WHERE id = ?').get(get('client_id')) as Client | undefined
-    if (!client) return { page: 'Ismeretlen alkalmazás. Kezdd újra a csatlakozást az MI-alkalmazásban.' }
+    if (!client) return { page: 'Ismeretlen alkalmazás. Kezdd újra a csatlakozást az alkalmazásban.' }
     const uris = JSON.parse(client.redirect_uris) as string[]
     const redirectUri = get('redirect_uri') || (uris.length === 1 ? uris[0] : '')
-    if (!uris.includes(redirectUri)) return { page: 'A visszairányítási cím nem egyezik. Kezdd újra a csatlakozást az MI-alkalmazásban.' }
+    if (!uris.includes(redirectUri)) return { page: 'A visszairányítási cím nem egyezik. Kezdd újra a csatlakozást az alkalmazásban.' }
     const state = get('state') || null
     const fail = (error: string) => ({ redirect: withParams(redirectUri, { error, state, iss: null }) })
     if (get('response_type') !== 'code') return fail('unsupported_response_type')
     if (get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(get('code_challenge'))) return fail('invalid_request')
-    const scope: McpScope = get('access') === 'read' || (get('scope') && !get('scope').includes('files:write') && get('scope').includes('files:read')) ? 'read' : 'write'
+    const requested = get('scope').split(/\s+/)
+    const scope: McpScope = requested.includes('files:upload') && !requested.includes('files:write') && !requested.includes('files:read') ? 'upload'
+      : get('access') === 'read' || (get('scope') && !get('scope').includes('files:write') && get('scope').includes('files:read')) ? 'read' : 'write'
     return { ok: { client, redirectUri, state, challenge: get('code_challenge'), scope } }
   }
 
@@ -158,7 +164,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
     }
     // Protected folders the owner opened for this connection, each with its own password.
     const chosen: SpaceRow[] = []
-    for (const vault of vaultsFor()) {
+    for (const vault of params.scope === 'upload' ? [] : vaultsFor()) {
       if (body[`vault_${vault.public_token}`] !== 'on') continue
       const vaultPassword = body[`vault_password_${vault.public_token}`]
       if (typeof vaultPassword !== 'string' || !vaultPassword || vaultPassword.length > 1024 || !(await ctx.checkVaultPassword(vault, vaultPassword))) {
@@ -167,7 +173,8 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
       }
       chosen.push(vault)
     }
-    const scope: McpScope = body.access === 'read' ? 'read' : 'write'
+    // The uploader's permission is fixed by its request; the page offers no choice for it.
+    const scope: McpScope = params.scope === 'upload' ? 'upload' : body.access === 'read' ? 'read' : 'write'
     const approval: Approval = { clientId: params.client.id, redirectUri: params.redirectUri, state: params.state, challenge: params.challenge, scope, vaultIds: chosen.map((vault) => vault.id) }
     if (ctx.twoFactor?.required()) {
       const challenge = await ctx.twoFactor.start('oauth', approval, { ip: request.ip, userAgent: request.headers['user-agent'] })
@@ -187,15 +194,15 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
 
   const complete = (request: FastifyRequest, reply: FastifyReply, approval: Approval, how?: string) => {
     const client = db.prepare('SELECT id, name, redirect_uris FROM oauth_clients WHERE id = ?').get(approval.clientId) as Client | undefined
-    if (!client) return sendPage(reply, errorPage('Ismeretlen alkalmazás. Kezdd újra a csatlakozást az MI-alkalmazásban.'))
+    if (!client) return sendPage(reply, errorPage('Ismeretlen alkalmazás. Kezdd újra a csatlakozást az alkalmazásban.'))
     const now = Date.now()
-    const sessionId = createSession(db, hashToken(newToken()), iso(now + REFRESH_TTL_DAYS * 86400_000), iso(now), 'owner', { userAgent: `${MCP_AGENT_PREFIX}(${client.name})`, ip: request.ip })
+    const sessionId = createSession(db, hashToken(newToken()), iso(now + REFRESH_TTL_DAYS * 86400_000), iso(now), 'owner', { userAgent: `${approval.scope === 'upload' ? DESKTOP_AGENT_PREFIX : MCP_AGENT_PREFIX}(${client.name})`, ip: request.ip })
     for (const vaultId of approval.vaultIds) unlockSpace(db, sessionId, vaultId)
     const grantId = randomUUID()
     db.prepare('INSERT INTO oauth_grants (id, client_id, session_id, scope, created_at) VALUES (?, ?, ?, ?, ?)').run(grantId, client.id, sessionId, approval.scope, iso(now))
     const code = newToken()
     db.prepare('INSERT INTO oauth_codes (code_hash, grant_id, redirect_uri, code_challenge, expires_at) VALUES (?, ?, ?, ?, ?)').run(hashToken(code), grantId, approval.redirectUri, approval.challenge, iso(now + CODE_TTL_MS))
-    logActivity(db, { actor: 'owner', sessionId }, { action: 'login', detail: `${approval.scope === 'read' ? 'mcp:read' : 'mcp:write'}${how ? ` ${how}` : ''}` }, request.ip)
+    logActivity(db, { actor: 'owner', sessionId }, { action: 'login', detail: `${approval.scope === 'upload' ? 'desktop' : approval.scope === 'read' ? 'mcp:read' : 'mcp:write'}${how ? ` ${how}` : ''}` }, request.ip)
     return reply.redirect(withParams(approval.redirectUri, { code, state: approval.state, iss: baseUrlOf(request, settings) }))
   }
 
@@ -214,7 +221,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
       if (!client || !approvalOf) return sendPage(reply.code(status), errorPage(message))
       return sendSecondStep(reply, { client, redirectUri: approvalOf.redirectUri }, challenge, message, status)
     }
-    if (!twoFactor) return sendPage(reply.code(400), errorPage('Kezdd újra a csatlakozást az MI-alkalmazásban.'))
+    if (!twoFactor) return sendPage(reply.code(400), errorPage('Kezdd újra a csatlakozást az alkalmazásban.'))
     const hint = twoFactor.peek<Approval>(ticket, 'oauth')
     const challenge: Challenge = { ticket, methods: twoFactor.methods(), email: twoFactor.emailHint(), emailSent: false }
     if (!ctx.rateLimitAuth(request)) return back(hint, challenge, 'Túl sok próbálkozás. Várj egy percet.', 429)
@@ -229,7 +236,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
       return complete(request, reply, approval, body.action === 'passkey' ? '2fa:passkey' : '2fa:email')
     } catch (error) {
       if (!(error instanceof ApiError)) throw error
-      if (error.code === 'SECOND_FACTOR_EXPIRED') return sendPage(reply.code(400), errorPage('A megerősítés lejárt. Kezdd újra a csatlakozást az MI-alkalmazásban.'))
+      if (error.code === 'SECOND_FACTOR_EXPIRED') return sendPage(reply.code(400), errorPage('A megerősítés lejárt. Kezdd újra a csatlakozást az alkalmazásban.'))
       if (error.code === 'INVALID_CODE' || error.code === 'PASSKEY_FAILED') logActivity(db, { actor: 'anonymous' }, { action: 'second_factor_failed' }, request.ip)
       const messages: Record<string, string> = {
         INVALID_CODE: 'Hibás kód.', CODE_EXPIRED: 'A kód lejárt. Kérj újat.', PASSKEY_FAILED: 'A passkey nem fogadható el.',
@@ -250,7 +257,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
     // An active connection stays signed in as long as it keeps refreshing.
     db.prepare('UPDATE access_sessions SET expires_at = ? WHERE id = ?').run(iso(now + REFRESH_TTL_DAYS * 86400_000), sessionId)
     db.prepare("DELETE FROM oauth_tokens WHERE grant_id = ? AND expires_at < ?").run(grantId, iso(now))
-    return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh, scope: scope === 'read' ? 'files:read' : 'files:read files:write' }
+    return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh, scope: scopeString(scope) }
   }
   const revokeGrant = (grantId: string) => {
     const grant = db.prepare('SELECT session_id FROM oauth_grants WHERE id = ?').get(grantId) as { session_id: string } | undefined
@@ -371,16 +378,17 @@ function approvalPage(params: { client: Client; redirectUri: string; scope: McpS
       + `<input type="password" name="vault_password_${id}" placeholder="A(z) ${escapeHtml(vault.name)} jelszava" autocomplete="off"></div>`
   }).join('')
   const host = new URL(params.redirectUri).host
+  const upload = params.scope === 'upload'
   return `<!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Csatlakozás – vizitor tárhely</title><style>${STYLE}</style></head>
-<body><main><p class="brand">vizitor tárhely</p><h1>MI-csatlakozás engedélyezése</h1>
-<div class="who"><b>${escapeHtml(params.client.name)}</b> hozzáférést kér a tárhelyedhez.<br><span>Engedélyezés után ide tér vissza: ${escapeHtml(host)}</span></div>
+<body><main><p class="brand">vizitor tárhely</p><h1>${upload ? 'Asztali feltöltő engedélyezése' : 'MI-csatlakozás engedélyezése'}</h1>
+<div class="who"><b>${escapeHtml(params.client.name)}</b> ${upload ? 'fájlokat szeretne feltölteni a Saját meghajtóra.' : 'hozzáférést kér a tárhelyedhez.'}<br><span>Engedélyezés után ide tér vissza: ${escapeHtml(host)}</span></div>
 ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ''}
 <form method="post" action="/oauth/authorize">${fields}
-<fieldset><legend>Jogosultság</legend>
+${upload ? `<fieldset><legend>Jogosultság</legend><p class="muted" style="margin:0">Csak feltöltés. A meglévő fájlokat nem látja, nem módosíthatja.</p></fieldset>` : `<fieldset><legend>Jogosultság</legend>
 <label class="opt"><input type="radio" name="access" value="write"${params.scope === 'write' ? ' checked' : ''}><span>Olvasás és módosítás<small>Mappák, áthelyezés, átnevezés, kukába helyezés, feltöltés, linkek. Végleges törlésre soha nem képes.</small></span></label>
 <label class="opt"><input type="radio" name="access" value="read"${params.scope === 'read' ? ' checked' : ''}><span>Csak olvasás<small>Böngészés, keresés, fájlok elolvasása.</small></span></label>
 </fieldset>
-${vaults.length ? `<fieldset><legend>Védett mappák (alapból nem látja őket)</legend>${vaultRows}</fieldset>` : ''}
+${vaults.length ? `<fieldset><legend>Védett mappák (alapból nem látja őket)</legend>${vaultRows}</fieldset>` : ''}`}
 <fieldset><legend>Tulajdonosi jelszó</legend><input type="password" name="password" autocomplete="current-password" required autofocus></fieldset>
 <div class="actions"><button type="submit" name="decision" value="deny" formnovalidate>Mégse</button><button type="submit" name="decision" value="allow" class="primary">Engedélyezés</button></div>
 <p class="muted" style="margin-top:16px">A kapcsolat a Napló oldalon, a bejelentkezett eszközök között látszik, és ott bármikor megszüntethető.</p>

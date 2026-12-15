@@ -583,7 +583,8 @@ export const TOOLS: Tool[] = [
   },
 ]
 
-export function toolList(scope: 'read' | 'write') {
+export function toolList(scope: 'read' | 'write' | 'upload') {
+  if (scope === 'upload') return []
   return TOOLS.filter((tool) => scope === 'write' || !tool.write).map((tool) => ({
     name: tool.name,
     title: tool.title,
@@ -596,6 +597,7 @@ export function toolList(scope: 'read' | 'write') {
 export async function callTool(name: string, args: Args, ctx: ToolContext): Promise<ToolResult> {
   const tool = TOOLS.find((item) => item.name === name)
   if (!tool) return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true }
+  if (ctx.auth.scope === 'upload') return { content: [{ type: 'text', text: 'Not available for this connection.' }], isError: true }
   if (tool.write && ctx.auth.scope !== 'write') return { content: [{ type: 'text', text: 'This connection is read-only. The owner can reconnect with "Olvasás és módosítás" to allow changes.' }], isError: true }
   try {
     const result = await tool.run(args ?? {}, ctx)

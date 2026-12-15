@@ -19,7 +19,7 @@ import { ProcessingQueue } from './media/queue'
 import { createTextIndex } from './search/text-index'
 import { reclassifyMedia } from './media/reclassify'
 import { finalizeUploadedFile } from './uploads/finalize'
-import { registerUploadSessionRoutes, cleanupUploadSessions } from './uploads/sessions'
+import { registerUploadSessionRoutes, registerUploadEndpoints, cleanupUploadSessions } from './uploads/sessions'
 import { validateConfig } from './config-validation'
 import { redactUrl } from './ops/redact'
 import { binaryAvailable } from './media/exec'
@@ -147,6 +147,7 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   const PUBLIC_PATHS = new Set(['/health/live', '/health/ready', '/robots.txt', '/api/v1/auth/login', '/api/v1/auth/session', '/api/v1/auth/logout',
     '/api/v1/auth/2fa/email/send', '/api/v1/auth/2fa/email', '/api/v1/auth/2fa/passkey/options', '/api/v1/auth/2fa/passkey'])
   const PUBLIC_PREFIX = '/api/v1/public/'
+  const DESKTOP_PREFIX = '/api/v1/desktop/'
   const pathOf = (request: FastifyRequest) => request.url.split('?')[0]
   // The AI connector authenticates with OAuth bearer tokens, not the session cookie.
   const isMcpPath = (path: string) => settings.mcpEnabled && (path === '/mcp' || path.startsWith('/oauth/') || path.startsWith('/.well-known/'))
@@ -200,7 +201,15 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
       return
     }
     // A connector request counts against its own session budget, like a signed-in browser.
-    if (pathOf(request) === '/mcp' && mcp) { const auth = mcp.authenticate(request); if (auth) request.accessSession = { id: auth.sessionId, scope: 'owner' }; return }
+    if (pathOf(request) === '/mcp' && mcp) { const auth = mcp.authenticate(request); if (auth && auth.scope !== 'upload') request.accessSession = { id: auth.sessionId, scope: 'owner' }; return }
+    // The desktop uploader: bearer token with the upload-only scope, never the session cookie.
+    if (pathOf(request).startsWith(DESKTOP_PREFIX)) {
+      if (request.method === 'OPTIONS') return
+      const auth = mcp?.authenticate(request)
+      if (!auth || auth.scope !== 'upload') throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.')
+      request.accessSession = { id: auth.sessionId, scope: 'owner' }
+      return
+    }
     if (settings.authDisabled || request.method === 'OPTIONS' || isPublic(request)) return
     const session = readSession(request)
     if (!session) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.')
@@ -228,7 +237,8 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
   })
 
   app.addHook('preHandler', async (request) => {
-    if (settings.authDisabled || isPublic(request) || isInternal(request)) return
+    // Desktop requests carry a bearer token, which a browser never attaches on its own: no CSRF.
+    if (settings.authDisabled || isPublic(request) || isInternal(request) || pathOf(request).startsWith(DESKTOP_PREFIX)) return
     if (!['POST', 'PUT', 'DELETE', 'PATCH'].includes(request.method)) return
     const header = request.headers['x-csrf-token']
     const cookieToken = request.cookies[CSRF_COOKIE] as string | undefined
@@ -603,6 +613,23 @@ export function buildServer(overrides: Partial<typeof config> = {}) {
     fileResponseFor: (publicId: string) => fileResponse(db.prepare(`${FILE_SELECT} WHERE f.public_id = ?`).get(publicId) as FileRow),
   }
   registerUploadSessionRoutes(app, uploadCtx)
+  // The desktop uploader drops files into the drive root, marked „Új” to be sorted in the web app.
+  const desktopDrive = () => {
+    const drive = settings.driveSpaceToken ? space(settings.driveSpaceToken) : undefined
+    if (!drive) throw new ApiError(404, 'SPACE_NOT_FOUND', 'This shared space does not exist.')
+    return drive
+  }
+  app.get(`${DESKTOP_PREFIX}info`, async () => ({
+    space: desktopDrive().name, maxUploadBytes: settings.maxUploadBytes, chunkSizeBytes: settings.uploadChunkSizeBytes,
+    appUrl: (settings.publicAppUrl || settings.frontendOrigins.find((origin) => origin.includes('tarhely')) || settings.frontendOrigins[0] || '').replace(/\/$/, ''),
+  }))
+  registerUploadEndpoints(app, uploadCtx, DESKTOP_PREFIX.slice(0, -1), () => ({
+    id: desktopDrive().id, folderInternalId: null, markNew: true,
+    respond: (publicId: string) => {
+      const row = db.prepare('SELECT original_name FROM files WHERE public_id = ?').get(publicId) as { original_name: string } | undefined
+      return { id: publicId, name: row?.original_name ?? null }
+    },
+  }))
   registerDriveRoutes(app, { db, storage, settings, requireSpace, textIndex })
   registerShareRoutes(app, { ...uploadCtx, requireSpace, rateLimitAuth: authRateLimit })
   registerRequestRoutes(app, { ...uploadCtx, rateLimitAuth: authRateLimit })

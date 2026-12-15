@@ -52,7 +52,8 @@ export function registerMcpRoutes(app: FastifyInstance, ctx: McpRouteContext) {
 
   app.post('/mcp', async (request, reply) => {
     const auth = ctx.authenticate(request)
-    if (!auth) return unauthorized(request, reply)
+    // The desktop uploader's token only uploads; it never reaches the tools.
+    if (!auth || auth.scope === 'upload') return unauthorized(request, reply)
     const base = baseUrlOf(request, settings)
     const toolContext = contextFor(auth, request, base)
     const handle = async (message: JsonRpc) => {

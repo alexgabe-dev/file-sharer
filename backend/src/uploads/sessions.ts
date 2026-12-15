@@ -88,6 +88,8 @@ export type UploadScope = {
    * reservations; throws when this upload would not fit.
    */
   checkLimit?: (sizeBytes: number, excludeSessionId?: string) => void
+  /** Mark finished files „Új” for the owner (the desktop uploader: sorted later in the web app). */
+  markNew?: boolean
   /** After a file landed (statistics). */
   onUploaded?: (storedName: string, uploaderName: string | null) => void
 }
@@ -280,7 +282,7 @@ export function registerUploadEndpoints(app: FastifyInstance, ctx: UploadSession
         uploaderName: session.uploader_name,
         // Guests (request and share links) never fall back to the drive root.
         requireFolder: Boolean(found.requestId || found.shareId) && session.folder_id !== null,
-        ...(session.request_id || session.share_id ? { guest: { shareId: session.share_id, receiptHash } } : {}),
+        ...(session.request_id || session.share_id || found.markNew ? { guest: { shareId: session.share_id, receiptHash } } : {}),
       })
       const finishedAt = new Date().toISOString()
       if (session.request_id) db.prepare('UPDATE upload_requests SET upload_count = upload_count + 1, last_upload_at = ? WHERE id = ?').run(finishedAt, session.request_id)
