@@ -164,7 +164,7 @@ használja, ezért `MCP_ENABLED=true` és `MCP_PUBLIC_URL` kell hozzá. Csak `fi
 jogot kér: a jóváhagyó oldalon („Asztali feltöltő engedélyezése”) nincs jogosultság-választás
 és védett mappa, a token csak a `/api/v1/desktop/` végpontokat éri el. A fájlok a Saját meghajtó
 gyökerébe kerülnek „Új” jelöléssel. Az eszközlistában „Asztali feltöltő” néven látszik, onnan
-megszüntethető. Migráció nem kell hozzá.
+megszüntethető. Migráció nem kell hozzá. Részletek, telepítés és hibakeresés: `docs/DESKTOP.md`.
 
 ## File slugs
 

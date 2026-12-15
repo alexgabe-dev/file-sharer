@@ -9,6 +9,7 @@ visszaállíthatnak, kis fájlokat tölthetnek fel, megosztási és fájlkérő 
 
 - Végpont: `https://api.tarhely.vizitor.hu/mcp` (Streamable HTTP, OAuth 2.1)
 - Kód: `backend/src/mcp/` (`oauth.ts`, `server.ts`, `tools.ts`, `extract.ts`)
+- Ugyanez az OAuth-szerver szolgálja ki az asztali feltöltőt is, csak feltöltési joggal: `docs/DESKTOP.md`
 
 ## Bekapcsolás a VPS-en
 
