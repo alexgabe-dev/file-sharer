@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
-  ArrowDown, ArrowDownAZ, ArrowUp, CalendarDays, Check, ChevronLeft, CircleCheck, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Inbox, Info,
-  Keyboard, Link2, List, ListChecks, Minus, MoreHorizontal, Pencil, Plus, RotateCcw, Scissors, Search, Star, StarOff, Trash2, Upload, Weight, X,
+  ArrowDown, ArrowDownAZ, ArrowUp, CalendarDays, Check, ChevronDown, ChevronLeft, CircleCheck, Download, Eye, FolderInput, FolderPlus, FolderUp, Grid2X2, Inbox, Info,
+  Keyboard, Link2, List, ListChecks, ListFilter, Minus, MoreHorizontal, Pencil, Plus, RotateCcw, Rows3, Scissors, Search, Star, StarOff, Trash2, Upload, Weight, X,
 } from 'lucide-react'
 import { useFileSpace } from '@/lib/files/use-file-space'
 import { downloadFile } from '@/lib/files/share'
@@ -16,7 +16,7 @@ import { formatBytes, formatDate } from '@/lib/drive/format'
 import { keyLabels, useIsMac } from '@/lib/drive/keys'
 import { collectDropped, collectFromInput } from '@/lib/drive/upload-tree'
 import {
-  keyFromEvent, readNav, readPref, SECTION_TITLES, splitKeys, useMediaQuery, withTransition,
+  fold, keyFromEvent, readNav, readPref, SECTION_TITLES, splitKeys, useMediaQuery, withTransition,
   type Clipboard, type Item, type Nav, type SortKey,
 } from '@/lib/drive/workspace-model'
 import { FileViewer } from '@/components/shared-files/viewer'
@@ -42,6 +42,12 @@ const VIEWER_LABELS = {
   previous: 'Előző', next: 'Következő', unavailable: 'Nincs előnézet',
 }
 const GRID = 'grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]'
+const FOLDER_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2 sm:grid-cols-[repeat(auto-fill,minmax(220px,1fr))]'
+const FOLDER_GRID_DENSE = 'grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-1.5 sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]'
+/** From this many folders (sorted by name) the view groups them A–Z and shows a letter bar. */
+const LETTER_GROUPS_FROM = 40
+const letterOf = (name: string) => { const first = fold(name.trim()).charAt(0).toUpperCase(); return /[A-Z]/.test(first) ? first : '#' }
+const RECENT_FOLDERS = 8
 const LIST_COLUMNS = 'grid-cols-[auto_minmax(0,1fr)_8.5rem_9rem_5.5rem_auto]'
 /** Actions the narrow selection bar already shows as buttons, left out of its "Továbbiak" menu. */
 const BAR_ACTIONS = ['Letöltés', 'Letöltés ZIP-ben', 'Áthelyezés…', 'Kukába helyezés', 'Kijelölés']
@@ -74,6 +80,11 @@ export function DriveWorkspace(props: Props) {
   const { reload } = space
   const [nav, setNavState] = useState<Nav>(readNav)
   const [query, setQuery] = useState('')
+  // Quick filter: narrows the open folder by name as you type (F).
+  const [filter, setFilter] = useState('')
+  const filterRef = useRef<HTMLInputElement>(null)
+  const [dense, setDense] = useState(() => readPref('vz-density', 'normal', ['normal', 'dense'] as const) === 'dense')
+  const [foldersOpen, setFoldersOpen] = useState(() => readPref('vz-folders', 'open', ['open', 'closed'] as const) === 'open')
   const [view, setView] = useState<'grid' | 'list'>(() => readPref('vz-view', 'list', ['grid', 'list'] as const))
   const [sortKey, setSortKey] = useState<SortKey>(() => readPref('vz-sort', 'name', ['name', 'modified', 'size'] as const))
   const [sortDesc, setSortDesc] = useState(false)
@@ -166,6 +177,7 @@ export function DriveWorkspace(props: Props) {
       setSelected(new Set())
       setSelectMode(false)
       setQuery('')
+      setFilter('')
       setDrawer(false)
       revealRef.current = reveal ?? null
       window.scrollTo({ top: 0 })
@@ -178,7 +190,7 @@ export function DriveWorkspace(props: Props) {
     if (url !== `${window.location.pathname}${window.location.search}`) window.history.pushState(null, '', url)
   }, [token])
   useEffect(() => {
-    const onPop = () => withTransition(() => { setNavState(readNav()); setSelected(new Set()); setSelectMode(false); window.scrollTo({ top: 0 }) })
+    const onPop = () => withTransition(() => { setNavState(readNav()); setSelected(new Set()); setSelectMode(false); setFilter(''); window.scrollTo({ top: 0 }) })
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
@@ -217,10 +229,42 @@ export function DriveWorkspace(props: Props) {
   // Results of an earlier query or another space are never shown.
   const liveHits = contentHits && contentHits.token === token && contentHits.query === query.trim() ? contentHits.hits : undefined
 
-  const index = useDriveIndex({ data: space, summary, nav, query, sortKey, sortDesc, contentHits: liveHits })
-  const { rootName, folders, folderById, childFolders, filesByFolder, fileById, pathOf, currentFolder, breadcrumb, searching } = index
-  const { shownFolders, shownFiles, showLocation, orderedKeys, resolve, itemName, trashNote, excerptOf } = index
+  const index = useDriveIndex({ data: space, summary, nav, query, filter, sortKey, sortDesc, contentHits: liveHits })
+  const { filtering, filterWords, unfilteredCount, rootName, folders, folderById, childFolders, filesByFolder, fileById, pathOf, currentFolder, breadcrumb, searching } = index
+  const { shownFolders, shownFiles, showLocation, orderedKeys: allKeys, resolve, itemName, trashNote, excerptOf } = index
   const inTrash = nav.section === 'trash'
+  // Grid with the folder section collapsed: its folders are not on screen, so keyboard and "select all" skip them.
+  const foldersHidden = view === 'grid' && !foldersOpen && !searching && !filtering && shownFiles.length > 0
+  const orderedKeys = useMemo(() => foldersHidden ? allKeys.filter((key) => key.startsWith('f:')) : allKeys, [foldersHidden, allKeys])
+  const toggleFolders = useCallback(() => setFoldersOpen((value) => { window.localStorage.setItem('vz-folders', value ? 'closed' : 'open'); return !value }), [])
+  const toggleDense = useCallback(() => setDense((value) => { window.localStorage.setItem('vz-density', value ? 'normal' : 'dense'); return !value }), [])
+
+  // Long folder lists sorted by name: A–Z groups with a letter bar to jump.
+  const letterGroups = useMemo(() => {
+    if (sortKey !== 'name' || searching || filtering || shownFolders.length < LETTER_GROUPS_FROM) return null
+    const groups: Array<{ letter: string; folders: typeof shownFolders }> = []
+    for (const folder of shownFolders) {
+      const letter = letterOf(folder.name)
+      const last = groups[groups.length - 1]
+      if (last?.letter === letter) last.folders.push(folder); else groups.push({ letter, folders: [folder] })
+    }
+    return groups
+  }, [sortKey, searching, filtering, shownFolders])
+
+  // Recently opened folders of this space, for the sidebar (kept in this browser only).
+  const recentKey = `vz-recent-folders:${token}`
+  const [recentIds, setRecentIds] = useState<string[]>(() => {
+    try { return JSON.parse(window.localStorage.getItem(recentKey) ?? '[]') as string[] } catch { return [] }
+  })
+  useEffect(() => {
+    const id = nav.section === 'drive' ? nav.folderId : null
+    if (!id) return
+    setRecentIds((current) => {
+      const next = [id, ...current.filter((item) => item !== id)].slice(0, 20)
+      window.localStorage.setItem(recentKey, JSON.stringify(next))
+      return next
+    })
+  }, [nav.section, nav.folderId, recentKey])
 
   // The current folder disappeared (deleted elsewhere / bad URL): go to the root.
   useEffect(() => {
@@ -524,7 +568,7 @@ export function DriveWorkspace(props: Props) {
   useDriveShortcuts({
     blocked: Boolean(dialog || viewerId || menu), selected, setSelected, anchorRef, orderedKeys, nav, setNav, folderById,
     view, setView: setViewPref, inTrash, searching, isOwner, pending, modLabel: K.mod, resolve, openItem,
-    openViewer: setViewerId, focusKey, focusSearch: () => searchRef.current?.focus(), pickFiles: () => fileInput.current?.click(),
+    openViewer: setViewerId, focusKey, focusSearch: () => searchRef.current?.focus(), focusFilter: () => filterRef.current?.focus(), pickFiles: () => fileInput.current?.click(),
     toggleDetails: () => setDetails((value) => !value), toggleStar, trashKeys, setCut, paste, notify,
     showShortcuts: () => setDialog({ type: 'shortcuts' }), rename: (item) => setDialog({ type: 'rename', item }),
     newFolder: () => setDialog({ type: 'newFolder' }), purge: (keys) => setDialog({ type: 'purge', keys }),
@@ -626,7 +670,16 @@ export function DriveWorkspace(props: Props) {
   </button>
 
   const canManage = isOwner && onSpacesChanged
-  const sidebar = <Sidebar spaces={spaces} activeToken={token} section={nav.section} isOwner={isOwner} usage={usage}
+  const starredFolders = folders.filter((folder) => folder.starred).sort((a, b) => a.name.localeCompare(b.name, 'hu'))
+  const quick = {
+    starred: starredFolders.slice(0, 12).map(({ id, name }) => ({ id, name })),
+    recent: recentIds.map((id) => folderById.get(id)).filter((folder): folder is NonNullable<typeof folder> => Boolean(folder) && !folder!.starred)
+      .slice(0, RECENT_FOLDERS).map(({ id, name }) => ({ id, name })),
+    current: nav.section === 'drive' ? nav.folderId : null,
+    onOpen: (id: string) => setNav({ section: 'drive', folderId: id }),
+    onDrop: isOwner && !inTrash ? (id: string, keys: string[]) => { setSelected(new Set()); moveTo(keys, id) } : undefined,
+  }
+  const sidebar = <Sidebar spaces={spaces} activeToken={token} section={nav.section} isOwner={isOwner} usage={usage} quick={quick}
     onLock={onLock} onLogout={onLogout} newButton={newButton}
     onSection={(section) => {
       const drive = spaces.find((item) => item.kind === 'drive')
@@ -737,32 +790,92 @@ export function DriveWorkspace(props: Props) {
     </div>
 
   const draggable = !inTrash && !coarse
+  const words = filtering ? filterWords : undefined
+  const folderRow = (folder: (typeof shownFolders)[number]) => <ListRow key={folder.id} item={{ kind: 'folder', folder }} selected={selected.has(folderKey(folder.id))} words={words} dense={dense}
+    dropTarget={dropKey === folderKey(folder.id)} draggable={draggable} location={locationOf(folder.parentId ?? null, folder.deletedAt)} meta={folderMeta(folder.id)} />
+  const folderCard = (folder: (typeof shownFolders)[number]) => <FolderCard key={folder.id} folder={folder} selected={selected.has(folderKey(folder.id))} words={words} dense={dense}
+    dropTarget={dropKey === folderKey(folder.id)} draggable={draggable} location={showLocation ? pathOf(folder.parentId ?? null) : undefined} meta={folderMeta(folder.id)} />
+  const letterHeading = (letter: string, count: number, grid: boolean) => <p key={`l-${letter}`} id={`vz-letter-${letter}`} data-surface="true"
+    className={`vz-letter flex items-baseline gap-2 px-1 font-mono text-[0.8125rem] text-[#ff5c35] ${grid ? 'col-span-full pt-3 first:pt-0' : 'px-3 pb-1 pt-4 first:pt-1'}`}>
+    {letter}<span data-surface="true" className="text-[0.6875rem] text-[#5c656c]">{count}</span></p>
   const items = space.remoteLoading ? <Skeleton view={view} />
-    : totalShown === 0 ? <EmptyState section={nav.section} searching={searching} onUpload={() => fileInput.current?.click()} onNewFolder={() => setDialog({ type: 'newFolder' })} />
+    : totalShown === 0 ? (filtering
+      ? <div data-surface="true" className="flex min-h-[30vh] flex-col items-center justify-center gap-4 p-10 text-center">
+        <p className="text-sm text-[#92969b]">Nincs „{filter.trim()}” nevű elem ebben a mappában.</p>
+        <div className="flex gap-2">
+          <button onClick={() => setFilter('')} className="vz-btn vz-btn-ghost">Szűrés törlése</button>
+          <button onClick={() => { setQuery(filter); setFilter(''); searchRef.current?.focus() }} className="vz-btn vz-btn-orange"><Search className="size-4" /> Keresés a teljes tárhelyen</button>
+        </div>
+      </div>
+      : <EmptyState section={nav.section} searching={searching} onUpload={() => fileInput.current?.click()} onNewFolder={() => setDialog({ type: 'newFolder' })} />)
       : view === 'list' ? <div data-surface="true" className="max-md:-mx-2">
-        {shownFolders.map((folder) => <ListRow key={folder.id} item={{ kind: 'folder', folder }} selected={selected.has(folderKey(folder.id))}
-          dropTarget={dropKey === folderKey(folder.id)} draggable={draggable} location={locationOf(folder.parentId ?? null, folder.deletedAt)} meta={folderMeta(folder.id)} />)}
-        {shownFiles.map((file) => <ListRow key={file.id} item={{ kind: 'file', file }} selected={selected.has(fileKey(file.id))}
+        {letterGroups ? letterGroups.flatMap((group) => [letterHeading(group.letter, group.folders.length, false), ...group.folders.map(folderRow)]) : shownFolders.map(folderRow)}
+        {shownFiles.map((file) => <ListRow key={file.id} item={{ kind: 'file', file }} selected={selected.has(fileKey(file.id))} words={words} dense={dense}
           draggable={draggable} location={locationOf(folderOf(file), file.deletedAt)} excerpt={excerptOf(file.id)} />)}
       </div> : <div data-surface="true" className="space-y-6 p-2">
         {shownFolders.length > 0 && <div data-surface="true">
-          <p className="vz-eyebrow mb-3 px-1">Mappák</p>
-          <div data-surface="true" className={GRID}>{shownFolders.map((folder) => <FolderCard key={folder.id} folder={folder} selected={selected.has(folderKey(folder.id))}
-            dropTarget={dropKey === folderKey(folder.id)} draggable={draggable} location={showLocation ? pathOf(folder.parentId ?? null) : undefined} />)}</div>
+          <button type="button" onClick={toggleFolders} disabled={shownFiles.length === 0 || filtering || searching} aria-expanded={!foldersHidden}
+            className="vz-eyebrow group/fold mb-3 flex items-center gap-1.5 px-1 transition enabled:hover:text-[#f1f1ec] disabled:cursor-default">
+            {shownFiles.length > 0 && !filtering && !searching && <ChevronDown className={`size-3.5 transition ${foldersHidden ? '-rotate-90' : ''}`} />}
+            Mappák <span className="font-mono tracking-normal text-[#5c656c]">{shownFolders.length}</span>
+            {foldersHidden && <span className="normal-case tracking-normal text-[#5c656c]">· elrejtve</span>}
+          </button>
+          {!foldersHidden && <div data-surface="true" className={dense ? FOLDER_GRID_DENSE : FOLDER_GRID}>
+            {letterGroups ? letterGroups.flatMap((group) => [letterHeading(group.letter, group.folders.length, true), ...group.folders.map(folderCard)]) : shownFolders.map(folderCard)}
+          </div>}
         </div>}
         {shownFiles.length > 0 && <div data-surface="true">
-          <p className="vz-eyebrow mb-3 px-1">Fájlok</p>
-          <div data-surface="true" className={GRID}>{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={selected.has(fileKey(file.id))}
+          <p className="vz-eyebrow mb-3 px-1">Fájlok <span className="font-mono tracking-normal text-[#5c656c]">{shownFiles.length}</span></p>
+          <div data-surface="true" className={GRID}>{shownFiles.map((file) => <FileCard key={file.id} file={file} selected={selected.has(fileKey(file.id))} words={words}
             draggable={draggable} location={showLocation ? pathOf(folderOf(file)) : undefined} excerpt={excerptOf(file.id)} />)}</div>
         </div>}
       </div>
 
+  // Letter bar: jump to a group and select its first folder, so the arrows continue from there.
+  const jumpTo = (letter: string) => {
+    const group = letterGroups?.find((item) => item.letter === letter)
+    if (!group) return
+    if (foldersHidden) setFoldersOpen(true)
+    const key = folderKey(group.folders[0].id)
+    setSelected(new Set([key]))
+    anchorRef.current = key
+    window.requestAnimationFrame(() => {
+      document.getElementById(`vz-letter-${letter}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
+    })
+  }
+  const letterBar = letterGroups && !(view === 'grid' && foldersHidden) && <div className="flex h-9 items-center gap-0.5 overflow-x-auto border-b border-[#ffffff0d] px-4 [scrollbar-width:none]" aria-label="Ugrás betűre">
+    {letterGroups.map((group) => <button key={group.letter} onClick={() => jumpTo(group.letter)} title={`${group.letter} · ${group.folders.length} mappa`}
+      className="flex h-7 min-w-7 shrink-0 items-center justify-center rounded-[4px] px-1 font-mono text-xs text-[#a8aeb2] transition hover:bg-[#ff5c351f] hover:text-[#ff5c35]">{group.letter}</button>)}
+  </div>
+
+  const filesView = nav.section !== 'shared' && nav.section !== 'activity'
+  const filterBox = filesView && !searching && unfilteredCount > 0 && <label className="vz-field flex h-9 w-44 shrink-0 items-center gap-2 rounded-[6px] border border-[#ffffff12] bg-[#0c0e11] px-2.5 transition focus-within:w-64 focus-within:border-[#ff5c3580] xl:w-56 xl:focus-within:w-72" title="Szűrés ebben a mappában (F)">
+    <ListFilter className={`size-4 shrink-0 ${filter ? 'text-[#ff5c35]' : 'text-[#7d878e]'}`} />
+    <input ref={filterRef} value={filter} placeholder="Szűrés itt" aria-label="Szűrés ebben a mappában"
+      className="min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:outline-none placeholder:text-[#6b747b]"
+      onChange={(event) => { setFilter(event.target.value); setSelected(new Set()) }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') { event.preventDefault(); if (filter) setFilter(''); else event.currentTarget.blur() }
+        else if (event.key === 'Enter' && orderedKeys[0]) {
+          // Enter opens the first match: type a few letters of a folder's name, Enter, and you are in.
+          event.preventDefault()
+          const first = resolve(orderedKeys[0])
+          if (first) openItem(first)
+        } else if (event.key === 'ArrowDown' && orderedKeys[0]) { event.preventDefault(); event.currentTarget.blur(); selectFirst() }
+      }} />
+    {filter
+      ? <button type="button" onClick={() => { setFilter(''); filterRef.current?.focus() }} aria-label="Szűrés törlése" className="-mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-[#7d878e] hover:text-[#f1f1ec]"><X className="size-3.5" /></button>
+      : <kbd className="rounded-[3px] border border-[#ffffff1a] px-1.5 font-mono text-[0.625rem] text-[#7d878e]">F</kbd>}
+  </label>
+
   const dropLabel = dropKey && dropKey !== 'root' ? folderById.get(dropKey.slice(2))?.name : currentFolder?.name ?? 'meghajtó'
-  const filesPanel = <section aria-label="Fájlok" className={`vz-panel vz-files relative mt-4 md:mt-8 ${selecting ? 'mb-20' : ''}`}>
+  const filesPanel = <section aria-label="Fájlok" className={`vz-panel vz-files relative mt-4 md:mt-6 ${selecting ? 'mb-20' : ''}`}>
     {/* Window bar + column header stay visible while scrolling long lists. On a phone the "…" sheet has these. */}
     <div className="vz-stick-under sticky top-16 z-20 rounded-t-[12px] bg-[#111419] max-md:hidden">
       <div className="vz-bar flex items-center gap-4 rounded-t-[12px] px-3.5 py-2.5">
         <nav aria-label="Elérési út" className="vz-path flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-2 py-1 [scrollbar-width:none]">{breadcrumbs}</nav>
+        {filterBox}
         <button onClick={() => setDetails((value) => !value)} aria-label="Részletek" title="Részletek (I)" aria-pressed={details}
           className={`flex size-9 shrink-0 items-center justify-center rounded-[6px] border transition ${details ? 'border-[#ff5c3540] bg-[#ff5c351f] text-[#ff5c35]' : 'border-[#ffffff12] bg-[#0c0e11] text-[#7d878e] hover:text-[#f1f1ec]'}`}>
           <Info className="size-4" />
@@ -771,8 +884,13 @@ export function DriveWorkspace(props: Props) {
           {viewButton('list', 'Lista', List)}
           {viewButton('grid', 'Rács', Grid2X2)}
         </div>
+        {filesView && <button onClick={toggleDense} aria-label="Tömör nézet" title="Tömör nézet: több elem fér a képernyőre" aria-pressed={dense}
+          className={`flex size-9 shrink-0 items-center justify-center rounded-[6px] border transition ${dense ? 'border-[#ff5c3540] bg-[#ff5c351f] text-[#ff5c35]' : 'border-[#ffffff12] bg-[#0c0e11] text-[#7d878e] hover:text-[#f1f1ec]'}`}>
+          <Rows3 className="size-4" />
+        </button>}
       </div>
       {columnHeader}
+      {letterBar}
     </div>
 
     {/* Content */}
@@ -796,7 +914,9 @@ export function DriveWorkspace(props: Props) {
       <span>
         {shownFolders.length > 0 && `${shownFolders.length} mappa · `}{shownFiles.length} fájl
         {shownFiles.length > 0 && ` · ${formatBytes(shownFiles.reduce((sum, file) => sum + file.sizeBytes, 0))}`}
+        {filtering && <> · <span className="text-[#ff8a6b]">szűrve, összesen {unfilteredCount} elem</span></>}
       </span>
+      {filtering && <button onClick={() => setFilter('')} className="text-[#92969b] hover:text-[#ff5c35]">Szűrés törlése</button>}
     </div>
   </section>
 
@@ -963,7 +1083,7 @@ export function DriveWorkspace(props: Props) {
           </div>
         </header>}
 
-      <div className="px-4 pb-[calc(8rem+var(--vz-tabbar))] pt-1 sm:px-6 md:pt-8 lg:px-10 lg:pt-12">
+      <div className="px-4 pb-[calc(8rem+var(--vz-tabbar))] pt-1 sm:px-6 md:pt-8 lg:px-10 lg:pt-9">
         {/* Heading */}
         {phone ? <div>
           {summary.kind === 'vault' && <p className="vz-eyebrow mt-1">Védett mappa</p>}
@@ -973,7 +1093,7 @@ export function DriveWorkspace(props: Props) {
         : <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
             {summary.kind === 'vault' && <p className="vz-eyebrow mb-3">Védett mappa</p>}
-            <h1 className="vz-title truncate text-[clamp(2rem,4.2vw,3.4rem)]">{sectionTitle}</h1>
+            <h1 className="vz-title truncate text-[clamp(2rem,3.6vw,3rem)]">{sectionTitle}</h1>
           </div>
           <div className="flex items-center gap-2">
             {inTrash && space.trash.length + space.trashFolders.length > 0 && <button onClick={() => setDialog({ type: 'empty' })} className="vz-btn border-[#ffffff26] text-[#ff7a6b] hover:bg-[#ff5f5714]">

@@ -5,7 +5,7 @@ import { AlertCircle, Check, ChevronDown, Clock, LayoutGrid, HardDrive, History,
 import type { UploadItem } from '@/lib/files/types'
 import type { SpaceSummary, Usage } from '@/lib/drive/api'
 import { formatBytes } from '@/lib/drive/format'
-import { FileGlyph } from './file-icon'
+import { FileGlyph, FolderGlyph } from './file-icon'
 
 export function Logo({ className = 'h-[22px]' }: { className?: string }) {
   return <img src="/vizitor-logo-orange.svg" alt="vizitor" width={70} height={22} className={`${className} w-auto select-none`} draggable={false} />
@@ -40,8 +40,16 @@ const sections: Array<{ id: Section; label: string; icon: typeof HardDrive; owne
   { id: 'trash', label: 'Kuka', icon: Trash2 },
 ]
 
-export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSection, onSpace, onLock, onLogout, onNewVault, onVaultSettings, onDropItems, newButton }: {
-  spaces: SpaceSummary[]; activeToken: string; section: Section; isOwner: boolean; usage: Usage | null
+export type QuickAccess = {
+  starred: Array<{ id: string; name: string }>
+  recent: Array<{ id: string; name: string }>
+  current: string | null
+  onOpen: (folderId: string) => void
+  onDrop?: (folderId: string, keys: string[]) => void
+}
+
+export function Sidebar({ spaces, activeToken, section, isOwner, usage, quick, onSection, onSpace, onLock, onLogout, onNewVault, onVaultSettings, onDropItems, newButton }: {
+  spaces: SpaceSummary[]; activeToken: string; section: Section; isOwner: boolean; usage: Usage | null; quick?: QuickAccess
   onSection: (section: Section) => void; onSpace: (token: string) => void; onLock: (token: string) => void; onLogout: () => void; onNewVault?: () => void; onVaultSettings?: (space: SpaceSummary) => void; onDropItems?: (token: string, keys: string[]) => void; newButton: ReactNode
 }) {
   const active = spaces.find((space) => space.token === activeToken)
@@ -63,15 +71,35 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
     'data-drop': dropToken === token ? 'true' : undefined,
   }
   const percent = meter && meter.capacity > 0 ? Math.min(100, (meter.fill / meter.capacity) * 100) : 0
+  // Quick access folders take dropped items too (move into that folder).
+  const [dropFolder, setDropFolder] = useState<string | null>(null)
+  const folderDrop = (id: string) => !quick?.onDrop ? {} : {
+    onDragOver: (event: React.DragEvent) => { if (!event.dataTransfer.types.includes(ITEMS_MIME)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropFolder(id) },
+    onDragLeave: (event: React.DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropFolder(null) },
+    onDrop: (event: React.DragEvent) => { const raw = event.dataTransfer.getData(ITEMS_MIME); setDropFolder(null); if (!raw) return; event.preventDefault(); quick.onDrop!(id, JSON.parse(raw) as string[]) },
+    'data-drop': dropFolder === id ? 'true' : undefined,
+  }
+  const quickList = (title: string, list: Array<{ id: string; name: string }>, icon: 'star' | 'folder') => list.length === 0 ? null : <div className="mt-6 px-3">
+    <p className="vz-eyebrow pb-2 pl-3">{title}</p>
+    {list.map((folder) => <button key={folder.id} onClick={() => quick!.onOpen(folder.id)} title={folder.name}
+      aria-current={!inProtected && section === 'drive' && quick!.current === folder.id ? 'page' : undefined}
+      className="vz-nav-item min-h-[2.125rem] data-[drop=true]:bg-[#ff5c3524] data-[drop=true]:ring-1 data-[drop=true]:ring-[#ff5c35]" {...folderDrop(folder.id)}>
+      {icon === 'star' ? <Star className="size-4 shrink-0 fill-[#ff5c35] text-[#ff5c35]" strokeWidth={1.75} aria-hidden /> : <FolderGlyph className="h-4 w-5" />}
+      <span className="truncate">{folder.name}</span>
+    </button>)}
+  </div>
   return <div className="flex h-full flex-col">
     <div className="flex h-16 items-center gap-3 px-5"><Logo /><span className="vz-eyebrow pt-1 text-[0.625rem]">tárhely</span></div>
     <div className="px-3 pb-3 pt-1">{newButton}</div>
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [scrollbar-width:thin]">
     <nav aria-label="Navigáció" className="space-y-0.5 px-3">
       {sections.filter((item) => isOwner || !item.ownerOnly).map((item) => {
         const current = !inProtected && section === item.id
         return <button key={item.id} onClick={() => onSection(item.id)} aria-current={current ? 'page' : undefined} className="vz-nav-item data-[drop=true]:bg-[#ff5c3524] data-[drop=true]:ring-1 data-[drop=true]:ring-[#ff5c35]" {...(item.id === 'drive' ? dropProps(driveToken) : {})}><item.icon className="size-[18px] shrink-0" strokeWidth={1.75} />{item.label}</button>
       })}
     </nav>
+    {quick && quickList('Csillagozott mappák', quick.starred, 'star')}
+    {quick && quickList('Legutóbbi mappák', quick.recent, 'folder')}
     {(others.length > 0 || onNewVault) && <div className="mt-6 px-3">
       <div className="flex items-center justify-between pb-2 pl-3 pr-1.5"><p className="vz-eyebrow">Védett mappák</p>{onNewVault && <button onClick={onNewVault} aria-label="Új védett mappa" title="Új védett mappa" className="flex size-6 items-center justify-center rounded-[4px] text-[#7d878e] transition hover:bg-[#ffffff0d] hover:text-[#ff5c35]"><Plus className="size-3.5" /></button>}</div>
       {others.map((space) => <div key={space.token} className="group relative rounded-[6px] data-[drop=true]:bg-[#ff5c3524] data-[drop=true]:ring-1 data-[drop=true]:ring-[#ff5c35]" {...dropProps(space.token)}>
@@ -89,6 +117,7 @@ export function Sidebar({ spaces, activeToken, section, isOwner, usage, onSectio
         </span>
       </div>)}
     </div>}
+    </div>
     <div className="mt-auto space-y-4 border-t border-[#ffffff0d] p-5">
       {meter && <div title={meter.title}>
         <div className="flex items-baseline justify-between"><p className="vz-eyebrow truncate pr-2">{meter.label}</p><p className="font-mono text-[0.6875rem] text-[#7d878e]">{percent > 0 && percent < 1 ? '<1' : Math.round(percent)}%</p></div>

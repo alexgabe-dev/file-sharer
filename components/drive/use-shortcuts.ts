@@ -26,6 +26,7 @@ export type ShortcutContext = {
   openViewer: (fileId: string) => void
   focusKey: (key: string) => void
   focusSearch: () => void
+  focusFilter?: () => void
   pickFiles: () => void
   toggleDetails: () => void
   toggleStar: (keys: string[]) => void
@@ -98,6 +99,7 @@ function handleKey(event: KeyboardEvent, c: ShortcutContext) {
   else if (event.key === 'Enter' && single) { event.preventDefault(); c.openItem(single) }
   else if (event.key === 'F2' && single && !c.inTrash) { event.preventDefault(); c.rename(single) }
   else if (event.key === '/') { event.preventDefault(); c.focusSearch() }
+  else if (plain && lower === 'f' && c.focusFilter) { event.preventDefault(); c.focusFilter() }
   else if (!mod && lower === 's' && keys.length > 0 && !c.inTrash) c.toggleStar(keys)
   else if (!mod && event.shiftKey && lower === 'n' && !c.inTrash) c.newFolder()
   else if (!mod && lower === 'u' && !c.inTrash) c.pickFiles()
@@ -112,13 +114,11 @@ function moveSelection(event: KeyboardEvent, c: ShortcutContext, mod: boolean): 
   event.preventDefault()
   const keys = c.orderedKeys
   const from = c.anchorRef.current ? keys.indexOf(c.anchorRef.current) : -1
-  let step = ARROWS[event.key]
-  if (c.view === 'grid' && !sideways && from >= 0) {
-    const current = document.querySelector<HTMLElement>(`[data-key="${CSS.escape(keys[from])}"]`)
-    const columns = current?.parentElement ? Math.max(1, Math.round(current.parentElement.clientWidth / (current.offsetWidth + 10))) : 1
-    step *= columns
-  }
-  const next = keys[Math.max(0, Math.min(keys.length - 1, from < 0 ? 0 : from + step))]
+  const step = ARROWS[event.key]
+  // Grid: up/down go to the item visually above/below (rows differ in length between the folder and file
+  // sections and the A–Z groups, so counting columns would drift).
+  const target = c.view === 'grid' && !sideways && from >= 0 ? verticalNeighbour(keys, from, step > 0) : from < 0 ? 0 : from + step
+  const next = keys[Math.max(0, Math.min(keys.length - 1, target))]
   if (event.shiftKey && c.anchorRef.current) {
     const anchorIndex = keys.indexOf(c.anchorRef.current)
     const nextIndex = keys.indexOf(next)
@@ -127,4 +127,28 @@ function moveSelection(event: KeyboardEvent, c: ShortcutContext, mod: boolean): 
   c.anchorRef.current = next
   c.focusKey(next)
   return true
+}
+
+function verticalNeighbour(keys: string[], from: number, down: boolean): number {
+  const rectOf = (key: string) => document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect()
+  const here = rectOf(keys[from])
+  if (!here) return from + (down ? 1 : -1)
+  const centre = here.left + here.width / 2
+  const rects = keys.map((key, index) => (index === from ? undefined : rectOf(key)))
+  // The nearest row in that direction…
+  let row: number | null = null
+  for (const rect of rects) {
+    if (!rect) continue
+    if (down ? rect.top >= here.bottom - 2 && (row === null || rect.top < row) : rect.bottom <= here.top + 2 && (row === null || rect.top > row)) row = rect.top
+  }
+  if (row === null) return from
+  // …and in it the item closest under/over the current one.
+  let best = from
+  let distance = Infinity
+  rects.forEach((rect, index) => {
+    if (!rect || Math.abs(rect.top - row!) > 4) return
+    const gap = Math.abs(rect.left + rect.width / 2 - centre)
+    if (gap < distance) { distance = gap; best = index }
+  })
+  return best
 }

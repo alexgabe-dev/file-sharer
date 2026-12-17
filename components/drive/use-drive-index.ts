@@ -13,7 +13,7 @@ type Data = { folders: Folder[]; files: SharedFile[]; trash: SharedFile[]; trash
  * Everything derived from the loaded files and folders: lookup indexes (built once per data change,
  * O(n)), paths, the breadcrumb, and what the current view shows in which order.
  */
-export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc, contentHits }: { data: Data; summary: SpaceSummary; nav: Nav; query: string; sortKey: SortKey; sortDesc: boolean; contentHits?: ReadonlyMap<string, string | null> }) {
+export function useDriveIndex({ data, summary, nav, query, filter = '', sortKey, sortDesc, contentHits }: { data: Data; summary: SpaceSummary; nav: Nav; query: string; filter?: string; sortKey: SortKey; sortDesc: boolean; contentHits?: ReadonlyMap<string, string | null> }) {
   const rootName = summary.kind === 'drive' ? 'Saját meghajtó' : summary.name
 
   // ---- Indexes ----
@@ -45,7 +45,10 @@ export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc, co
 
   // ---- What is on screen ----
   const searching = query.trim().length > 0
-  const { shownFolders, shownFiles, showLocation } = useMemo(() => {
+  // The quick filter narrows down what the open folder/view already shows (by name only, instantly).
+  const filterWords = useMemo(() => fold(filter.trim()).split(/\s+/).filter(Boolean), [filter])
+  const filtering = !searching && filterWords.length > 0
+  const { shownFolders: allFolders, shownFiles: allFiles, showLocation } = useMemo(() => {
     let outFolders: Folder[] = []
     let outFiles: SharedFile[] = []
     let location = false
@@ -83,6 +86,14 @@ export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc, co
     return { shownFolders: sortedFolders, shownFiles: sortedFiles, showLocation: location }
   }, [searching, query, nav, data.trashFolders, data.trash, data.files, folders, childFolders, filesByFolder, sortKey, sortDesc, contentHits])
 
+  const { shownFolders, shownFiles } = useMemo(() => {
+    if (!filtering) return { shownFolders: allFolders, shownFiles: allFiles }
+    const named = (name: string) => { const haystack = fold(name); return filterWords.every((word) => haystack.includes(word)) }
+    return { shownFolders: allFolders.filter((folder) => named(folder.name)), shownFiles: allFiles.filter((file) => named(file.name)) }
+  }, [filtering, filterWords, allFolders, allFiles])
+  /** What the view would show without the quick filter ("12 / 200"). */
+  const unfilteredCount = allFolders.length + allFiles.length
+
   const orderedKeys = useMemo(() => [...shownFolders.map((folder) => folderKey(folder.id)), ...shownFiles.map((file) => fileKey(file.id))], [shownFolders, shownFiles])
 
   const resolve = useCallback((key: string): Item | null => {
@@ -98,7 +109,7 @@ export function useDriveIndex({ data, summary, nav, query, sortKey, sortDesc, co
   /** The matched passage of a file found by its content (search only). */
   const excerptOf = useCallback((fileId: string) => (searching ? contentHits?.get(fileId) ?? null : null), [searching, contentHits])
 
-  return { excerptOf, rootName, folders, folderById, childFolders, filesByFolder, fileById, pathOf, currentFolder, breadcrumb, searching, shownFolders, shownFiles, showLocation, orderedKeys, resolve, itemName, trashNote }
+  return { excerptOf, filtering, filterWords, unfilteredCount, rootName, folders, folderById, childFolders, filesByFolder, fileById, pathOf, currentFolder, breadcrumb, searching, shownFolders, shownFiles, showLocation, orderedKeys, resolve, itemName, trashNote }
 }
 
 function groupBy<T>(items: T[], keyOf: (item: T) => string | null) {

@@ -14,7 +14,7 @@ import { FileGlyph, FolderGlyph } from './file-icon'
 
 export function shortcutGroups(K: Keys, mac: boolean): ShortcutGroup[] {
   return [
-    { title: 'Navigáció', items: [[['↑↓←→'], 'Mozgás a kijelöltből'], [['↵'], 'Megnyitás'], [[mac ? '⌫' : 'Backspace'], 'Szülőmappa (ha nincs kijelölés)'], [['/'], 'Keresés'], [['V'], 'Lista / rács nézet']] },
+    { title: 'Navigáció', items: [[['↑↓←→'], 'Mozgás a kijelöltből'], [['↵'], 'Megnyitás'], [[mac ? '⌫' : 'Backspace'], 'Szülőmappa (ha nincs kijelölés)'], [['/'], 'Keresés'], [['F'], 'Szűrés ebben a mappában'], [['V'], 'Lista / rács nézet']] },
     { title: 'Kijelölés', items: [[[`${K.mod}A`], 'Összes kijelölése'], [[`${K.shift}↑↓`], 'Kijelölés bővítése'], [['Klikk'], 'Hozzáadás / elvétel'], [['Esc'], 'Kijelölés megszüntetése']] },
     {
       title: 'Műveletek',

@@ -261,6 +261,17 @@ html.vz .confirm-pop, html.vz .drive-menu { background: #161a20; border-color: #
 .vz-folder .vz-folder-tab { opacity: 1; }
 }
 
+/* Folder card: icon and checkbox share one slot; the checkbox shows on hover, when selected or while selecting. */
+.drive-folder { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+.vz-slot { position: relative; display: flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 24px; }
+.vz-slot > .vz-check { position: absolute; margin: 0 !important; }
+.vz-slot > .vz-folder { transition: opacity .12s; }
+.drive-item[data-selected='true'] .vz-slot > .vz-folder, [data-selecting] .vz-slot > .vz-folder { opacity: 0; }
+@media (hover: hover) and (min-width: 768px) { .drive-item:hover .vz-slot > .vz-folder { opacity: 0; } }
+html.vz .vz-field input:focus-visible { outline: none; }
+/* A–Z groups of long folder lists */
+.vz-letter { scroll-margin-top: 13rem; }
+
 /* While a multi-selection is in progress every checkbox stays visible. */
 [data-selecting='true'] [data-action='toggle'] { opacity: 1; }
 .vz-marquee { position: fixed; z-index: 40; pointer-events: none; border: 1px solid #ff5c35; background: #ff5c351a; border-radius: 2px; }
