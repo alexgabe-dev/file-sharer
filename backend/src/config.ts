@@ -70,6 +70,12 @@ export const config = {
   // The API's public origin, e.g. https://api.tarhely.vizitor.hu (default: taken from the request).
   mcpPublicUrl: (process.env.MCP_PUBLIC_URL ?? '').replace(/\/$/, ''),
 
+  // The vizitor.hu blog (Payload CMS) in the AI connector. Off unless both are set.
+  blogCmsUrl: (process.env.BLOG_CMS_URL ?? '').replace(/\/$/, ''),
+  // API key of a CMS user of its own (role: Szerkesztő), so it can be revoked there.
+  blogCmsApiKey: process.env.BLOG_CMS_API_KEY ?? '',
+  blogSiteUrl: (process.env.BLOG_SITE_URL ?? 'https://vizitor.hu').replace(/\/$/, ''),
+
   // Upload and quota limits.
   maxUploadBytes: numberFrom('MAX_UPLOAD_BYTES', 1024 * 1024 * 1024),
   maxFilesPerSpace: numberFrom('MAX_FILES_PER_SPACE', 10000),

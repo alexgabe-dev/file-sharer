@@ -184,7 +184,7 @@ test('MCP tools: browse, read, organise, links, vault access, read-only and revo
 
   const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })
   assert.equal(init.json().result.protocolVersion, '2025-06-18')
-  assert.equal(init.json().result.serverInfo.name, 'vizitor-tarhely')
+  assert.equal(init.json().result.serverInfo.name, 'vizitor')
   const notification = await app.inject({ method: 'POST', url: '/mcp', headers: { authorization: `Bearer ${conn.access_token}` }, payload: { jsonrpc: '2.0', method: 'notifications/initialized' } })
   assert.equal(notification.statusCode, 202)
   const tools = (await rpc('tools/list')).json().result.tools as Array<{ name: string; annotations: { readOnlyHint: boolean } }>

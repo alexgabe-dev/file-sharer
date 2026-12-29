@@ -22,7 +22,9 @@ import type { Challenge, TwoFactor } from '../auth/two-factor'
 
 /** 'upload': the desktop uploader. It may only add files to the drive root, never read or change anything. */
 export type McpScope = 'read' | 'write' | 'upload'
-export type McpAuth = { sessionId: string; grantId: string; scope: McpScope; clientName: string }
+/** What the connection may do with the vizitor.hu blog; separate from the storage's scope. */
+export type BlogScope = 'none' | 'read' | 'write'
+export type McpAuth = { sessionId: string; grantId: string; scope: McpScope; blog: BlogScope; clientName: string }
 
 type Settings = typeof config
 type Client = { id: string; name: string; redirect_uris: string }
@@ -36,7 +38,10 @@ const SCOPES = ['files:read', 'files:write', 'files:upload', 'offline_access']
 export const MCP_AGENT_PREFIX = 'vizitor-mcp/1 '
 /** The same for the desktop uploader: "<client> · Asztali feltöltő". */
 export const DESKTOP_AGENT_PREFIX = 'vizitor-desktop/1 '
-const scopeString = (scope: McpScope) => (scope === 'upload' ? 'files:upload' : scope === 'read' ? 'files:read' : 'files:read files:write')
+const scopeString = (scope: McpScope, blog: BlogScope) => [
+  scope === 'upload' ? 'files:upload' : scope === 'read' ? 'files:read' : 'files:read files:write',
+  ...(blog === 'none' ? [] : blog === 'read' ? ['blog:read'] : ['blog:read', 'blog:write']),
+].join(' ')
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest()
 const newToken = () => randomBytes(32).toString('base64url')
@@ -70,6 +75,9 @@ export type OAuthContext = {
 export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
   const { db, settings } = ctx
 
+  const hasBlog = Boolean(settings.blogCmsUrl && settings.blogCmsApiKey)
+  const scopes = hasBlog ? [...SCOPES, 'blog:read', 'blog:write'] : SCOPES
+
   // Forms post as application/x-www-form-urlencoded (the approval page and the token endpoint).
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_request, body, done) => {
     done(null, Object.fromEntries(new URLSearchParams(typeof body === 'string' ? body : body.toString('utf8'))))
@@ -78,7 +86,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
   // ---- Discovery -------------------------------------------------------------------
   const resourceMetadata = (request: FastifyRequest) => {
     const base = baseUrlOf(request, settings)
-    return { resource: `${base}/mcp`, authorization_servers: [base], bearer_methods_supported: ['header'], scopes_supported: SCOPES, resource_name: 'vizitor tárhely' }
+    return { resource: `${base}/mcp`, authorization_servers: [base], bearer_methods_supported: ['header'], scopes_supported: scopes, resource_name: 'vizitor' }
   }
   const serverMetadata = (request: FastifyRequest) => {
     const base = baseUrlOf(request, settings)
@@ -91,7 +99,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: SCOPES,
+      scopes_supported: scopes,
     }
   }
   for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) app.get(path, async (request) => resourceMetadata(request))
@@ -117,7 +125,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
   })
 
   // ---- Authorization (approval page) -------------------------------------------------
-  type AuthParams = { client: Client; redirectUri: string; state: string | null; challenge: string; scope: McpScope }
+  type AuthParams = { client: Client; redirectUri: string; state: string | null; challenge: string; scope: McpScope; blog: BlogScope }
 
   /** Validate the request. Until client and redirect URI check out, errors are shown, never redirected. */
   const readParams = (raw: Record<string, unknown>): { ok: AuthParams } | { page: string } | { redirect: string } => {
@@ -134,7 +142,10 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
     const requested = get('scope').split(/\s+/)
     const scope: McpScope = requested.includes('files:upload') && !requested.includes('files:write') && !requested.includes('files:read') ? 'upload'
       : get('access') === 'read' || (get('scope') && !get('scope').includes('files:write') && get('scope').includes('files:read')) ? 'read' : 'write'
-    return { ok: { client, redirectUri, state, challenge: get('code_challenge'), scope } }
+    // Only what the approval page offers first; the owner's choice there is what counts.
+    const wanted = get('blog')
+    const blog: BlogScope = !hasBlog || scope === 'upload' ? 'none' : wanted === 'none' || wanted === 'read' || wanted === 'write' ? wanted : scope
+    return { ok: { client, redirectUri, state, challenge: get('code_challenge'), scope, blog } }
   }
 
   const vaultsFor = () => (db.prepare(`${SPACE_SELECT} ORDER BY created_at`).all() as SpaceRow[])
@@ -144,7 +155,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
     const result = readParams(request.query as Record<string, unknown>)
     if ('page' in result) return sendPage(reply, errorPage(result.page))
     if ('redirect' in result) return reply.redirect(result.redirect)
-    return sendPage(reply, approvalPage(result.ok, request.query as Record<string, string>, vaultsFor()), result.ok.redirectUri)
+    return sendPage(reply, approvalPage(result.ok, request.query as Record<string, string>, vaultsFor(), hasBlog), result.ok.redirectUri)
   })
 
   app.post('/oauth/authorize', async (request, reply) => {
@@ -155,7 +166,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
     const params = result.ok
     const hidden = Object.fromEntries(Object.entries(body).filter(([key, value]) => typeof value === 'string' && HIDDEN_FIELDS.includes(key))) as Record<string, string>
     if (body.decision !== 'allow') return reply.redirect(withParams(params.redirectUri, { error: 'access_denied', state: params.state, iss: baseUrlOf(request, settings) }))
-    const again = (message: string) => sendPage(reply.code(400), approvalPage(params, hidden, vaultsFor(), message), params.redirectUri)
+    const again = (message: string) => sendPage(reply.code(400), approvalPage(params, hidden, vaultsFor(), hasBlog, message), params.redirectUri)
     if (!ctx.rateLimitAuth(request)) return again('Túl sok próbálkozás. Várj egy percet, és próbáld újra.')
     const password = typeof body.password === 'string' ? body.password : ''
     if (!password || password.length > 1024 || !(await ctx.ownerVerifier.verify(password))) {
@@ -175,7 +186,8 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
     }
     // The uploader's permission is fixed by its request; the page offers no choice for it.
     const scope: McpScope = params.scope === 'upload' ? 'upload' : body.access === 'read' ? 'read' : 'write'
-    const approval: Approval = { clientId: params.client.id, redirectUri: params.redirectUri, state: params.state, challenge: params.challenge, scope, vaultIds: chosen.map((vault) => vault.id) }
+    const blog: BlogScope = scope !== 'upload' && hasBlog && (body.blog === 'read' || body.blog === 'write') ? body.blog : 'none'
+    const approval: Approval = { clientId: params.client.id, redirectUri: params.redirectUri, state: params.state, challenge: params.challenge, scope, blog, vaultIds: chosen.map((vault) => vault.id) }
     if (ctx.twoFactor?.required()) {
       const challenge = await ctx.twoFactor.start('oauth', approval, { ip: request.ip, userAgent: request.headers['user-agent'] })
       return sendSecondStep(reply, params, challenge)
@@ -184,7 +196,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
   })
 
   // ---- Second step of the approval: passkey or e-mailed code ---------------------------
-  type Approval = { clientId: string; redirectUri: string; state: string | null; challenge: string; scope: McpScope; vaultIds: string[] }
+  type Approval = { clientId: string; redirectUri: string; state: string | null; challenge: string; scope: McpScope; blog: BlogScope; vaultIds: string[] }
 
   const sendSecondStep = (reply: FastifyReply, params: { client: Client; redirectUri: string }, challenge: Challenge, error?: string, status = 200) => {
     // A script (and its nonce) only when there is a passkey button to run.
@@ -199,7 +211,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
     const sessionId = createSession(db, hashToken(newToken()), iso(now + REFRESH_TTL_DAYS * 86400_000), iso(now), 'owner', { userAgent: `${approval.scope === 'upload' ? DESKTOP_AGENT_PREFIX : MCP_AGENT_PREFIX}(${client.name})`, ip: request.ip })
     for (const vaultId of approval.vaultIds) unlockSpace(db, sessionId, vaultId)
     const grantId = randomUUID()
-    db.prepare('INSERT INTO oauth_grants (id, client_id, session_id, scope, created_at) VALUES (?, ?, ?, ?, ?)').run(grantId, client.id, sessionId, approval.scope, iso(now))
+    db.prepare('INSERT INTO oauth_grants (id, client_id, session_id, scope, blog, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(grantId, client.id, sessionId, approval.scope, approval.blog, iso(now))
     const code = newToken()
     db.prepare('INSERT INTO oauth_codes (code_hash, grant_id, redirect_uri, code_challenge, expires_at) VALUES (?, ?, ?, ?, ?)').run(hashToken(code), grantId, approval.redirectUri, approval.challenge, iso(now + CODE_TTL_MS))
     logActivity(db, { actor: 'owner', sessionId }, { action: 'login', detail: `${approval.scope === 'upload' ? 'desktop' : approval.scope === 'read' ? 'mcp:read' : 'mcp:write'}${how ? ` ${how}` : ''}` }, request.ip)
@@ -247,7 +259,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
   })
 
   // ---- Tokens ------------------------------------------------------------------------
-  const issue = (grantId: string, scope: McpScope, sessionId: string) => {
+  const issue = ({ id: grantId, scope, blog, session_id: sessionId }: GrantRow) => {
     const now = Date.now()
     const access = newToken()
     const refresh = newToken()
@@ -257,15 +269,15 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
     // An active connection stays signed in as long as it keeps refreshing.
     db.prepare('UPDATE access_sessions SET expires_at = ? WHERE id = ?').run(iso(now + REFRESH_TTL_DAYS * 86400_000), sessionId)
     db.prepare("DELETE FROM oauth_tokens WHERE grant_id = ? AND expires_at < ?").run(grantId, iso(now))
-    return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh, scope: scopeString(scope) }
+    return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh, scope: scopeString(scope, blog) }
   }
   const revokeGrant = (grantId: string) => {
     const grant = db.prepare('SELECT session_id FROM oauth_grants WHERE id = ?').get(grantId) as { session_id: string } | undefined
     if (grant) db.prepare('UPDATE access_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(new Date().toISOString(), grant.session_id)
   }
-  type GrantRow = { id: string; client_id: string; session_id: string; scope: McpScope }
+  type GrantRow = { id: string; client_id: string; session_id: string; scope: McpScope; blog: BlogScope }
   const liveGrant = (grantId: string) => {
-    const grant = db.prepare('SELECT id, client_id, session_id, scope FROM oauth_grants WHERE id = ?').get(grantId) as GrantRow | undefined
+    const grant = db.prepare('SELECT id, client_id, session_id, scope, blog FROM oauth_grants WHERE id = ?').get(grantId) as GrantRow | undefined
     if (!grant) return null
     const session = db.prepare('SELECT * FROM access_sessions WHERE id = ?').get(grant.session_id) as SessionRow | undefined
     return session && isSessionValid(session, new Date().toISOString()) ? grant : null
@@ -290,7 +302,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
       const expected = Buffer.from(row.code_challenge)
       const actual = Buffer.from(sha256(verifier).toString('base64url'))
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || actual.length !== expected.length || !timingSafeEqual(actual, expected)) return deny('invalid_grant', 'PKCE verification failed.')
-      return issue(grant.id, grant.scope, grant.session_id)
+      return issue(grant)
     }
     if (get('grant_type') === 'refresh_token') {
       const row = db.prepare("SELECT token_hash, grant_id, expires_at, used_at FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'").get(hashToken(get('refresh_token'))) as
@@ -302,7 +314,7 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
       const grant = liveGrant(row.grant_id)
       if (!grant || row.expires_at < new Date().toISOString()) return deny('invalid_grant', 'Refresh token expired or revoked.')
       if (get('client_id') && get('client_id') !== grant.client_id) return deny('invalid_grant', 'Client mismatch.')
-      return issue(grant.id, grant.scope, grant.session_id)
+      return issue(grant)
     }
     return deny('unsupported_grant_type', 'Only authorization_code and refresh_token are supported.')
   })
@@ -311,14 +323,14 @@ export function registerOAuth(app: FastifyInstance, ctx: OAuthContext) {
   const authenticate = (request: FastifyRequest): McpAuth | null => {
     const header = request.headers.authorization
     if (typeof header !== 'string' || !/^Bearer /i.test(header)) return null
-    const row = db.prepare("SELECT t.grant_id, t.expires_at, g.session_id, g.scope, c.name FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id JOIN oauth_clients c ON c.id = g.client_id WHERE t.token_hash = ? AND t.kind = 'access'")
-      .get(hashToken(header.slice(7).trim())) as { grant_id: string; expires_at: string; session_id: string; scope: McpScope; name: string } | undefined
+    const row = db.prepare("SELECT t.grant_id, t.expires_at, g.session_id, g.scope, g.blog, c.name FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id JOIN oauth_clients c ON c.id = g.client_id WHERE t.token_hash = ? AND t.kind = 'access'")
+      .get(hashToken(header.slice(7).trim())) as { grant_id: string; expires_at: string; session_id: string; scope: McpScope; blog: BlogScope; name: string } | undefined
     const now = new Date().toISOString()
     if (!row || row.expires_at < now) return null
     const session = db.prepare('SELECT * FROM access_sessions WHERE id = ?').get(row.session_id) as SessionRow | undefined
     if (!session || !isSessionValid(session, now)) return null
     if (Date.parse(session.last_seen_at) < Date.now() - 60_000) touchSession(db, session.id, now)
-    return { sessionId: row.session_id, grantId: row.grant_id, scope: row.scope, clientName: row.name }
+    return { sessionId: row.session_id, grantId: row.grant_id, scope: row.scope, blog: row.blog, clientName: row.name }
   }
 
   /** Whether a protected folder is open for this connection (the approval page unlocked it). */
@@ -370,7 +382,13 @@ function errorPage(message: string) {
 <body><main><p class="brand">vizitor tárhely</p><h1>Nem sikerült csatlakozni</h1><p class="muted">${escapeHtml(message)}</p></main></body></html>`
 }
 
-function approvalPage(params: { client: Client; redirectUri: string; scope: McpScope }, hidden: Record<string, string>, vaults: SpaceRow[], error?: string) {
+const BLOG_CHOICES: Array<[BlogScope, string, string]> = [
+  ['write', 'Szerkesztés és közzététel', 'Cikkek, képek, kategóriák és szerzők kezelése, közzététel és törlés. A törölt cikk visszaállítható.'],
+  ['read', 'Csak olvasás', 'Cikkek és piszkozatok elolvasása.'],
+  ['none', 'Nincs hozzáférés', 'A blogot nem látja.'],
+]
+
+function approvalPage(params: { client: Client; redirectUri: string; scope: McpScope; blog: BlogScope }, hidden: Record<string, string>, vaults: SpaceRow[], hasBlog: boolean, error?: string) {
   const fields = HIDDEN_FIELDS.filter((key) => typeof hidden[key] === 'string').map((key) => `<input type="hidden" name="${key}" value="${escapeHtml(hidden[key])}">`).join('')
   const vaultRows = vaults.map((vault) => {
     const id = escapeHtml(vault.public_token)
@@ -379,16 +397,17 @@ function approvalPage(params: { client: Client; redirectUri: string; scope: McpS
   }).join('')
   const host = new URL(params.redirectUri).host
   const upload = params.scope === 'upload'
-  return `<!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Csatlakozás – vizitor tárhely</title><style>${STYLE}</style></head>
-<body><main><p class="brand">vizitor tárhely</p><h1>${upload ? 'Asztali feltöltő engedélyezése' : 'MI-csatlakozás engedélyezése'}</h1>
-<div class="who"><b>${escapeHtml(params.client.name)}</b> ${upload ? 'fájlokat szeretne feltölteni a Saját meghajtóra.' : 'hozzáférést kér a tárhelyedhez.'}<br><span>Engedélyezés után ide tér vissza: ${escapeHtml(host)}</span></div>
+  return `<!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Csatlakozás – vizitor</title><style>${STYLE}</style></head>
+<body><main><p class="brand">vizitor${upload || !hasBlog ? ' tárhely' : ''}</p><h1>${upload ? 'Asztali feltöltő engedélyezése' : 'MI-csatlakozás engedélyezése'}</h1>
+<div class="who"><b>${escapeHtml(params.client.name)}</b> ${upload ? 'fájlokat szeretne feltölteni a Saját meghajtóra.' : `hozzáférést kér a tárhelyedhez${hasBlog ? ' és a bloghoz' : ''}.`}<br><span>Engedélyezés után ide tér vissza: ${escapeHtml(host)}</span></div>
 ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ''}
 <form method="post" action="/oauth/authorize">${fields}
-${upload ? `<fieldset><legend>Jogosultság</legend><p class="muted" style="margin:0">Csak feltöltés. A meglévő fájlokat nem látja, nem módosíthatja.</p></fieldset>` : `<fieldset><legend>Jogosultság</legend>
+${upload ? `<fieldset><legend>Jogosultság</legend><p class="muted" style="margin:0">Csak feltöltés. A meglévő fájlokat nem látja, nem módosíthatja.</p></fieldset>` : `<fieldset><legend>${hasBlog ? 'Tárhely' : 'Jogosultság'}</legend>
 <label class="opt"><input type="radio" name="access" value="write"${params.scope === 'write' ? ' checked' : ''}><span>Olvasás és módosítás<small>Mappák, áthelyezés, átnevezés, kukába helyezés, feltöltés, linkek. Végleges törlésre soha nem képes.</small></span></label>
 <label class="opt"><input type="radio" name="access" value="read"${params.scope === 'read' ? ' checked' : ''}><span>Csak olvasás<small>Böngészés, keresés, fájlok elolvasása.</small></span></label>
 </fieldset>
-${vaults.length ? `<fieldset><legend>Védett mappák (alapból nem látja őket)</legend>${vaultRows}</fieldset>` : ''}`}
+${vaults.length ? `<fieldset><legend>Védett mappák (alapból nem látja őket)</legend>${vaultRows}</fieldset>` : ''}
+${hasBlog ? `<fieldset><legend>Blog (vizitor.hu)</legend>${BLOG_CHOICES.map(([value, label, note]) => `<label class="opt"><input type="radio" name="blog" value="${value}"${params.blog === value ? ' checked' : ''}><span>${label}<small>${note}</small></span></label>`).join('')}</fieldset>` : ''}`}
 <fieldset><legend>Tulajdonosi jelszó</legend><input type="password" name="password" autocomplete="current-password" required autofocus></fieldset>
 <div class="actions"><button type="submit" name="decision" value="allow" class="primary">Engedélyezés</button><button type="submit" name="decision" value="deny" formnovalidate>Mégse</button></div>
 <p class="muted" style="margin-top:16px">A kapcsolat a Napló oldalon, a bejelentkezett eszközök között látszik, és ott bármikor megszüntethető.</p>

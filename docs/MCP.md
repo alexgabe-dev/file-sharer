@@ -1,14 +1,19 @@
 # MI-csatlakozó (MCP)
 
-A tárhely egy MCP-szervert is tartalmaz, amelyet a ChatGPT, a Claude és a Gemini egyedi
-csatlakozóként tud használni: böngészhetnek, kereshetnek, fájlokat olvashatnak (szöveg, PDF,
+A tárhely backendje egy közös vizitor MCP-szervert is tartalmaz, amelyet a ChatGPT, a Claude és a
+Gemini egyedi csatlakozóként tud használni. Két területe van: a **tárhely** és a **vizitor.hu blog**.
+
+A tárhelyen böngészhetnek, kereshetnek, fájlokat olvashatnak (szöveg, PDF,
 Word, képek), mappákat hozhatnak létre, áthelyezhetnek, átnevezhetnek, kukába tehetnek és
 visszaállíthatnak, kis fájlokat tölthetnek fel, megosztási és fájlkérő linkeket készíthetnek.
 
-**Végleges törlésre soha nem képes.** A kukát csak a webes felületen lehet üríteni.
+**A fájlokat véglegesen soha nem törölheti.** A kukát csak a webes felületen lehet üríteni.
+
+A blogon cikkeket írhatnak, módosíthatnak, közzétehetnek, időzíthetnek, visszavonhatnak és törölhetnek,
+valamint kezelhetik a képeket, kategóriákat és szerzőket. Lásd: [Blog](#blog-vizitorhu).
 
 - Végpont: `https://api.tarhely.vizitor.hu/mcp` (Streamable HTTP, OAuth 2.1)
-- Kód: `backend/src/mcp/` (`oauth.ts`, `server.ts`, `tools.ts`, `extract.ts`)
+- Kód: `backend/src/mcp/` (`oauth.ts`, `server.ts`, `tools.ts`, `args.ts`), a blog: `backend/src/blog/`
 - Ugyanez az OAuth-szerver szolgálja ki az asztali feltöltőt is, csak feltöltési joggal: `docs/DESKTOP.md`
 
 ## Bekapcsolás a VPS-en
@@ -31,13 +36,50 @@ Ha 404 vagy 403 jön, az nginx valószínűleg tiltja a `/.well-known/` utat (pl
 `location ~ /\.` szabály): ilyenkor a `/.well-known/oauth-` kezdetű utakat is a backendre
 kell engedni.
 
+## Blog (vizitor.hu)
+
+A blogeszközök a `cms.vizitor.hu` (Payload CMS) API-ján keresztül dolgoznak, a CMS kódja nem változik.
+Bekapcsolásuk:
+
+1. CMS admin → **Felhasználók** → új fiók (pl. „MI-csatlakozó”), szerepkör: **Szerkesztő**. A fiókban
+   „Enable API Key” → kulcs másolása → Mentés.
+2. A `/opt/file-sharer/backend/.env` fájlba (`chmod 600`):
+
+   ```ini
+   BLOG_CMS_URL=https://cms.vizitor.hu
+   BLOG_CMS_API_KEY=<a kulcs>
+   ```
+
+   Ha a CMS ugyanazon a gépen fut, `http://127.0.0.1:3010` is megadható.
+3. `sudo systemctl restart file-sharer` (a `016_blog` migráció ekkor magától lefut).
+4. A csatlakozót az MI-alkalmazásban **újra kell csatlakoztatni**. A korábbi kapcsolatok csak a
+   tárhelyre kaptak engedélyt, a blogot nem látják.
+
+A két változó nélkül a csatlakozó úgy működik, mint korábban, blog nélkül.
+
+Hogyan dolgozik:
+
+- **A mentés piszkozat.** Az élő cikk addig nem változik, amíg nincs közzétéve (`publish: true` vagy
+  `blog_publish_article`). Közzététel után a CMS indítja a weboldal buildjét, ez pár perc
+  (`blog_deploy_status`).
+- **A szöveg Markdown.** Ami Markdownban nem fejezhető ki (pl. összevont cellás táblázat), az
+  `{{blokk:…}}` jelként látszik, és mentéskor változatlanul visszakerül. A nem módosított bekezdések
+  eredeti adata megmarad.
+- **Törlés:** a CMS véglegesen töröl, ezért a backend előtte másolatot tesz a saját adatbázisába
+  (`blog_trash`). A `blog_restore_article` ebből piszkozatot készít. A CMS adminjában törölt cikk
+  így nem állítható vissza, ahhoz a CMS mentése kell.
+- **Képek, kategóriák, szerzők** törlése végleges, de csak akkor engedett, ha semmi nem használja őket.
+- A műveletek a Naplóban is látszanak.
+- A kulcs visszavonása: a CMS-fiókban az API-kulcs kikapcsolása vagy a fiók törlése.
+
 ## Csatlakozás
 
 Mindhárom alkalmazásban csak a végpont címét kell megadni; a bejelentkezés automatikus
 (dinamikus kliensregisztráció + OAuth). A kapcsolódáskor megnyílik a tárhely engedélyező
 oldala, ahol:
 
-1. kiválasztod a jogosultságot: **Olvasás és módosítás** vagy **Csak olvasás**;
+1. kiválasztod a tárhely jogosultságát: **Olvasás és módosítás** vagy **Csak olvasás**, és külön a
+   blogét: **Szerkesztés és közzététel**, **Csak olvasás** vagy **Nincs hozzáférés**;
 2. bepipálod, mely **védett mappákat** (pl. Szerződések) láthatja, mindegyiket a saját jelszavával
    (alapból egyiket sem látja);
 3. megadod a **tulajdonosi jelszót**.
@@ -85,3 +127,17 @@ A menük neve gyakran változik; ha valami nem stimmel, az adott alkalmazás sú
 | `upload_file` | Fájl mentése (max. 10 MB) | ✓ |
 | `create_share_link`, `revoke_share_link` | Nyilvános link (mappánál `allow_upload`: a látogatók fel is tölthetnek) | ✓ |
 | `create_file_request`, `revoke_file_request` | Fájlkérő link partnereknek | ✓ |
+
+Blog:
+
+| Eszköz | Mit csinál | Írás |
+|---|---|---|
+| `blog_overview` | Kategóriák, szerzők, cikkek száma, utolsó build | |
+| `blog_list_articles`, `blog_get_article` | Cikkek keresése és olvasása (élő vagy legutóbb mentett változat) | |
+| `blog_create_article`, `blog_update_article` | Új cikk, módosítás (egyes mezők, szövegcsere vagy teljes szöveg) | ✓ |
+| `blog_publish_article`, `blog_unpublish_article` | Közzététel most vagy időzítve, időzítés törlése, visszavonás | ✓ |
+| `blog_delete_article`, `blog_list_deleted`, `blog_restore_article` | Törlés, a törölt cikkek listája és visszaállítása | ✓ |
+| `blog_list_versions`, `blog_restore_version` | Korábbi változatok | ✓ |
+| `blog_list_images`, `blog_view_image`, `blog_upload_image`, `blog_update_image`, `blog_delete_image` | Képek; a tárhelyről is feltölthetők | ✓ |
+| `blog_save_category`, `blog_delete_category`, `blog_save_author`, `blog_delete_author` | Kategóriák, szerzők | ✓ |
+| `blog_deploy_status`, `blog_rebuild` | A weboldal frissítésének állapota, kézi újraépítés | ✓ |

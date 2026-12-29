@@ -31,7 +31,7 @@ If it is not ready: `sudo systemctl status file-sharer --no-pager` and `sudo jou
 
 The CLI commands (`backend:backup`, `backend:restore`, `backend:status`, `backend:reconcile`) read `.env` from the current directory, i.e. `/opt/file-sharer/.env`, not `backend/.env` like the service. Without the config they fall back to development paths and fail (e.g. `EACCES ... /opt/file-sharer/backups`). Always run them with `env DOTENV_CONFIG_PATH=/opt/file-sharer/backend/.env`, as in the examples below.
 
-Migrations: `014` (upload-enabled share links) and `015` (link limits, statistics, guest undo, „Új” flag) run automatically at the first restart after the update; back up before releases that add migrations.
+Migrations: `014` (upload-enabled share links), `015` (link limits, statistics, guest undo, „Új” flag) and `016` (blog permission, deleted articles) run automatically at the first restart after the update; back up before releases that add migrations.
 
 ## Service user
 
@@ -81,6 +81,8 @@ AUTH_RATE_LIMIT_MAX=5
 AUTH_RATE_LIMIT_WINDOW_MS=60000
 MCP_ENABLED=false               # AI connector at <api>/mcp (see docs/MCP.md)
 MCP_PUBLIC_URL=https://api.tarhely.vizitor.hu
+BLOG_CMS_URL=                   # vizitor.hu blog in the connector, with BLOG_CMS_API_KEY (see docs/MCP.md)
+BLOG_CMS_API_KEY=
 TWO_FACTOR=on                   # owner second step: passkey or e-mail code ("off" = emergency switch)
 OWNER_EMAIL=                    # e-mail code recipient (default: NOTIFY_EMAIL_TO)
 WEBAUTHN_RP_ID=                 # default: hostname of the frontend origin (tarhely.vizitor.hu)

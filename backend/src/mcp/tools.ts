@@ -1,40 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import type { McpAuth } from './oauth'
+import { bool, num, str, strList, ToolError, type Args, type Tool, type ToolContext, type ToolResult } from './args'
+import { BLOG_TOOLS } from '../blog/tools'
 import { docxText, isDocx, isPdf, isTextLike, pdfText } from '../search/extract'
 
 /**
  * The tools the AI connector offers. Every tool works through the app's own HTTP API (in-process),
  * as the connection's owner session, so authorization, validation, protected-folder locks and the
  * activity log behave exactly as in the browser. Nothing here can delete permanently.
+ * The blog's tools are in ../blog/tools.ts.
  */
-
-export type ApiCall = <T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown, contentType?: string) => Promise<T>
-export type ApiBytes = (url: string) => Promise<{ data: Buffer; type: string }>
-
-export type ToolContext = {
-  api: ApiCall
-  bytes: ApiBytes
-  auth: McpAuth
-  appUrl: string
-  /** A short-lived direct download link for a file or a folder (ZIP). */
-  downloadLink: (spaceToken: string, kind: 'file' | 'folder', id: string) => string
-}
-
-type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
-export type ToolResult = { content: Content[]; isError?: boolean }
-
-export class ToolError extends Error {}
-
-type Args = Record<string, unknown>
-type Tool = {
-  name: string
-  title: string
-  description: string
-  inputSchema: Record<string, unknown>
-  write: boolean
-  destructive?: boolean
-  run: (args: Args, ctx: ToolContext) => Promise<unknown>
-}
 
 // ---- Data model -------------------------------------------------------------------------
 
@@ -81,35 +56,6 @@ const folderOut = (tree: Tree, folder: ApiFolder) => ({
   type: 'folder', id: `d:${folder.id}`, name: folder.name, path: tree.pathOf(folder.id), space: spaceLabel(tree.space),
   modified: folder.updatedAt, ...(folder.starred ? { starred: true } : {}), ...(folder.deletedAt ? { deletedAt: folder.deletedAt } : {}),
 })
-
-// ---- Argument helpers -------------------------------------------------------------------
-
-function str(args: Args, key: string, options: { optional: true; max?: number }): string | undefined
-function str(args: Args, key: string, options?: { optional?: false; max?: number }): string
-function str(args: Args, key: string, options: { optional?: boolean; max?: number } = {}) {
-  const value = args[key]
-  if (value === undefined || value === null || value === '') {
-    if (options.optional) return undefined
-    throw new ToolError(`Missing argument: ${key}`)
-  }
-  if (typeof value !== 'string') throw new ToolError(`${key} must be a string.`)
-  if (value.length > (options.max ?? 1000)) throw new ToolError(`${key} is too long.`)
-  return value
-}
-function strList(args: Args, key: string): string[] {
-  const value = args[key]
-  const list = typeof value === 'string' ? [value] : value
-  if (!Array.isArray(list) || list.length === 0 || list.length > 200 || !list.every((item) => typeof item === 'string' && item.length <= 1000)) throw new ToolError(`${key} must be a list of 1–200 paths or ids.`)
-  return list as string[]
-}
-function num(args: Args, key: string, fallback: number, min: number, max: number) {
-  const value = args[key]
-  if (value === undefined || value === null) return fallback
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed) || parsed < min || parsed > max) throw new ToolError(`${key} must be between ${min} and ${max}.`)
-  return parsed
-}
-const bool = (args: Args, key: string) => (args[key] === undefined || args[key] === null ? undefined : args[key] === true || args[key] === 'true')
 
 const SPACE_ARG = { type: 'string', description: 'Which space: "Saját meghajtó" (default) or the name of a protected folder (vault), as list_spaces shows it.' }
 const ITEM_DOC = 'A path inside the space such as "/Ügyfelek/ACME/szerződés.pdf", or an id from another tool ("f:…" file, "d:…" folder).'
@@ -209,7 +155,7 @@ const MAX_READ_BYTES = 25 * 1024 * 1024
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 
-export const TOOLS: Tool[] = [
+const FILE_TOOLS: Tool[] = [
   {
     name: 'list_spaces', title: 'Tárhelyek listája', write: false,
     description: 'List the spaces of the vizitor storage: "Saját meghajtó" (the main drive) and the protected folders (vaults). Vaults not opened for this connection are marked locked. Also shows storage usage.',
@@ -583,22 +529,35 @@ export const TOOLS: Tool[] = [
   },
 ]
 
-export function toolList(scope: 'read' | 'write' | 'upload') {
-  if (scope === 'upload') return []
-  return TOOLS.filter((tool) => scope === 'write' || !tool.write).map((tool) => ({
+export const TOOLS: Tool[] = [...FILE_TOOLS, ...BLOG_TOOLS]
+
+/** Why this connection may not use a tool, or null when it may. */
+function refusal(tool: Tool, auth: McpAuth, blog: boolean): string | null {
+  if (auth.scope === 'upload') return 'Not available for this connection.'
+  if (tool.area === 'blog') {
+    if (!blog) return 'The blog is not connected on the server (BLOG_CMS_URL and BLOG_CMS_API_KEY are not set).'
+    if (auth.blog === 'none') return 'This connection was not given access to the blog. The owner can reconnect and allow it on the approval page.'
+    if (tool.write && auth.blog !== 'write') return 'This connection can only read the blog. The owner can reconnect with "Szerkesztés és közzététel" to allow changes.'
+    return null
+  }
+  return tool.write && auth.scope !== 'write' ? 'This connection is read-only. The owner can reconnect with "Olvasás és módosítás" to allow changes.' : null
+}
+
+export function toolList(auth: McpAuth, blog: boolean) {
+  return TOOLS.filter((tool) => refusal(tool, auth, blog) === null).map((tool) => ({
     name: tool.name,
     title: tool.title,
     description: tool.description,
     inputSchema: tool.inputSchema,
-    annotations: { title: tool.title, readOnlyHint: !tool.write, destructiveHint: Boolean(tool.destructive), idempotentHint: !tool.write, openWorldHint: false },
+    annotations: { title: tool.title, readOnlyHint: !tool.write, destructiveHint: Boolean(tool.destructive), idempotentHint: !tool.write, openWorldHint: Boolean(tool.openWorld) },
   }))
 }
 
 export async function callTool(name: string, args: Args, ctx: ToolContext): Promise<ToolResult> {
   const tool = TOOLS.find((item) => item.name === name)
   if (!tool) return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true }
-  if (ctx.auth.scope === 'upload') return { content: [{ type: 'text', text: 'Not available for this connection.' }], isError: true }
-  if (tool.write && ctx.auth.scope !== 'write') return { content: [{ type: 'text', text: 'This connection is read-only. The owner can reconnect with "Olvasás és módosítás" to allow changes.' }], isError: true }
+  const refused = refusal(tool, ctx.auth, ctx.blog !== null)
+  if (refused) return { content: [{ type: 'text', text: refused }], isError: true }
   try {
     const result = await tool.run(args ?? {}, ctx)
     if (result && typeof result === 'object' && 'content' in result && Array.isArray((result as ToolResult).content)) return result as ToolResult
@@ -606,4 +565,14 @@ export async function callTool(name: string, args: Args, ctx: ToolContext): Prom
   } catch (error) {
     return { content: [{ type: 'text', text: error instanceof Error ? error.message : 'The operation failed.' }], isError: true }
   }
+}
+
+/** A stored file's name and bytes, for tools that take a file from the storage (blog images). */
+export async function readStoredFile(ctx: ToolContext, path: string, space: unknown, maxBytes: number) {
+  const tree = await loadTree(ctx, await resolveSpace(ctx, space))
+  const item = resolveItem(tree, path)
+  if (item.kind !== 'file') throw new ToolError(`${path} is a folder, not a file.`)
+  if (item.file.sizeBytes > maxBytes) throw new ToolError(`${item.file.name} is too large (max ${formatBytes(maxBytes)}).`)
+  const { data } = await ctx.bytes(`/api/v1/spaces/${tree.space.token}/files/${item.file.id}/content`)
+  return { name: item.file.name, data }
 }

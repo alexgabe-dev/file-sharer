@@ -10,7 +10,7 @@ The app is private and password-gated: one deployment password (bcrypt `ACCESS_P
 
 With `NEXT_PUBLIC_APP_MODE=drive` the same frontend becomes the vizitor tárhely (tarhely.vizitor.hu): nested folders, any file type, share links, and the barnus space as a protected folder. See the "Tárhely" section of `docs/DEPLOYMENT.md`.
 
-AI connector: with `MCP_ENABLED=true` the API also serves an MCP server at `/mcp` (OAuth 2.1) that ChatGPT, Claude and Gemini can use to browse, read and organise the drive. See `docs/MCP.md`.
+AI connector: with `MCP_ENABLED=true` the API also serves an MCP server at `/mcp` (OAuth 2.1) that ChatGPT, Claude and Gemini can use to browse, read and organise the drive and, with `BLOG_CMS_URL` and `BLOG_CMS_API_KEY`, to manage the vizitor.hu blog. See `docs/MCP.md`.
 
 Desktop uploader: the vizitor drop app (repository `vizitor-drop`, macOS and Windows) drops files into the drive root through an upload-only OAuth connection. See `docs/DESKTOP.md`.
 

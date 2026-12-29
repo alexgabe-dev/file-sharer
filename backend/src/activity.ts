@@ -6,6 +6,7 @@ export type ActivityAction =
   | 'upload' | 'folder_create' | 'rename' | 'move' | 'trash' | 'restore' | 'purge'
   | 'share_create' | 'share_revoke' | 'request_create' | 'request_revoke'
   | 'vault_create' | 'vault_update' | 'vault_delete' | 'vault_unlock_failed'
+  | 'blog_save' | 'blog_publish' | 'blog_schedule' | 'blog_unpublish' | 'blog_delete' | 'blog_restore' | 'blog_image' | 'blog_settings'
   | 'second_factor_failed' | 'passkey_add' | 'passkey_remove'
 
 export type Actor = { actor: 'owner' | 'member' | 'request' | 'share' | 'anonymous'; name?: string | null; sessionId?: string | null }
