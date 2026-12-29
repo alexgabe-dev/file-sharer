@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, ArrowRightLeft, ChevronDown, Fingerprint, FolderPlus, Inbox, KeyRound, Link2, Loader2, LogIn, LogOut, Monitor, MonitorSmartphone, Pencil, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, ChevronDown, Fingerprint, FolderPlus, Inbox, KeyRound, Link2, Loader2, LogIn, LogOut, Monitor, MonitorSmartphone, Newspaper, Pencil, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload } from 'lucide-react'
 import { listActivity, listSessions, revokeOtherSessions, revokeSession, type ActivityEntry, type SessionInfo } from '@/lib/drive/api'
 import { errorMessage } from '@/lib/drive/errors'
 import { SecurityPanel } from './security'
@@ -61,6 +61,14 @@ function describe(entry: ActivityEntry): { title: string; note?: string; icon: t
     case 'vault_update': return { title: entry.detail?.includes('password') ? `Új jelszó: ${quote(entry.target)}` : `Védett mappa átnevezve: ${quote(entry.target)}`, icon: KeyRound }
     case 'vault_delete': return { title: `Védett mappa törölve: ${quote(entry.target)}`, icon: Trash2, tone: 'warn' }
     case 'vault_unlock_failed': return { title: `Rossz jelszó: ${quote(entry.target)}${many ? ` (${entry.count}×)` : ''}`, icon: AlertTriangle, tone: 'warn' }
+    case 'blog_save': return { title: `${entry.detail === 'new' ? 'Új cikkpiszkozat' : 'Cikk piszkozata mentve'}: ${quote(entry.target)}`, note: 'blog', icon: Newspaper }
+    case 'blog_publish': return { title: `Cikk közzétéve: ${quote(entry.target)}`, note: 'vizitor.hu', icon: Newspaper }
+    case 'blog_schedule': return { title: `Cikk időzítve: ${quote(entry.target)}`, note: entry.detail ? `közzététel: ${dayWithYear.format(new Date(entry.detail))} ${time.format(new Date(entry.detail))}` : undefined, icon: Newspaper }
+    case 'blog_unpublish': return { title: `Közzététel visszavonva: ${quote(entry.target)}`, note: 'vizitor.hu', icon: Newspaper, tone: 'warn' }
+    case 'blog_delete': return { title: `Cikk törölve: ${quote(entry.target)}`, note: 'blog, visszaállítható', icon: Trash2, tone: 'warn' }
+    case 'blog_restore': return { title: `${entry.detail === 'version' ? 'Korábbi változat visszaállítva' : 'Törölt cikk visszaállítva'}: ${quote(entry.target)}`, note: 'blog', icon: RotateCcw }
+    case 'blog_image': return { title: `${entry.detail === 'new' ? 'Új blogkép' : entry.detail === 'deleted' ? 'Blogkép törölve' : 'Blogkép adatai mentve'}: ${quote(entry.target)}`, icon: Newspaper }
+    case 'blog_settings': return { title: entry.detail === 'rebuild' ? 'Weboldal újraépítése elindítva' : `${entry.detail?.startsWith('author') ? 'Szerző' : 'Kategória'} ${entry.detail?.endsWith('deleted') ? 'törölve' : 'mentve'}: ${quote(entry.target)}`, note: 'blog', icon: Newspaper }
     default: return { title: entry.action, icon: ShieldCheck }
   }
 }
